@@ -49,6 +49,7 @@ public:
   void UT_SHIM_7_oneEventPerSeverity();
   void UT_SHIM_8_telemetryRowsAndParamGet();
   void UT_SHIM_10_stringTruncationNulAndInvalidUtf8();
+  void UT_SHIM_11_floatCarriersAndUnconnectedOutputPort();
   void panicInHandler();
 
   //! PANIC(false) responds OK
@@ -56,6 +57,7 @@ public:
 private:
   //! Returns 100 so the Rust caller's `+ 1` is observable
   U32 from_vOut_handler(FwIndexType portNum, U32 a, const Fw::StringBase& s, const Fix::Mode& m) override;
+  F64 from_scaleOut_handler(FwIndexType portNum, F32 x) override;
 
 private:
   // ----------------------------------------------------------------------

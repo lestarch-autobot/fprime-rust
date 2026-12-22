@@ -186,6 +186,7 @@ def helper_signatures(view: ComponentView) -> List[Tuple[str, str, List[str]]]:
     for port in view.output_ports:
         params = ["void* component", "FwIndexType fprPortNum"] + ffi_params(port.params) + helper_return_params(port.returns)
         helpers.append(("void", names.out(view, port), params))
+        helpers.append(("U8", names.is_connected(view, port), ["void* component", "FwIndexType fprPortNum"]))
     for port in view.internal_ports:
         helpers.append(("void", names.internal_invoke(view, port), ["void* component"] + ffi_params(port.params)))
     for event in view.events:
@@ -342,6 +343,8 @@ def _helper_definitions(view: ComponentView) -> List[str]:
         else:
             lines.append(f"    {return_to_ffi(port.returns, call)}")
         lines += ["}", ""]
+        lines += [f"U8 {names.is_connected(view, port)}(void* component, FwIndexType fprPortNum) {{", self_line,
+                  f"    return static_cast<U8>(fprSelf->{names.cpp_is_connected(port)}(fprPortNum) ? 1 : 0);", "}", ""]
     for port in view.internal_ports:
         params = ["void* component"] + ffi_params(port.params)
         lines.append(f"void {names.internal_invoke(view, port)}({', '.join(params)}) {{")

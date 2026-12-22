@@ -4,7 +4,8 @@
 # `include(FprimeRust)` from a deployment's CMakeLists.txt (after FPrime.cmake, before
 # fprime_setup_included_code) registers the fprime_rust autocoder/target for normal and unit-test builds and
 # locates cargo. Constants: FPRIME_RUST_CARGO (configure fails naming it when absent, REQ-FprimeRust-035),
-# FPRIME_RUST_PROFILE (default release), FPRIME_RUST_TARGET (default host triple).
+# FPRIME_RUST_PROFILE (default release), FPRIME_RUST_TARGET (default: the toolchain's RUST_TARGET_TRIPLE, as
+# Svc/WasmSequencer uses, else the host triple), FPRIME_RUST_VERIFY_LINK (default ON).
 ####
 include_guard()
 if (DEFINED FPRIME_SUB_BUILD_TARGETS)
@@ -19,7 +20,10 @@ endif()
 if (NOT FPRIME_RUST_CARGO OR NOT EXISTS "${FPRIME_RUST_CARGO}")
     message(FATAL_ERROR "[fprime_rust] cargo not found: set FPRIME_RUST_CARGO to the cargo executable (got '${FPRIME_RUST_CARGO}')")
 endif()
-if (NOT DEFINED FPRIME_RUST_TARGET OR "${FPRIME_RUST_TARGET}" STREQUAL "")
+if ("${FPRIME_RUST_TARGET}" STREQUAL "" AND RUST_TARGET_TRIPLE)
+    set(FPRIME_RUST_TARGET "${RUST_TARGET_TRIPLE}" CACHE STRING "Rust target triple for Rust components")
+endif()
+if ("${FPRIME_RUST_TARGET}" STREQUAL "")
     execute_process(COMMAND "${FPRIME_RUST_CARGO}" -vV OUTPUT_VARIABLE CARGO_VERSION_OUTPUT COMMAND_ERROR_IS_FATAL ANY)
     string(REGEX MATCH "host: ([^\n]+)" _HOST_MATCH "${CARGO_VERSION_OUTPUT}")
     set(FPRIME_RUST_TARGET "${CMAKE_MATCH_1}" CACHE STRING "Rust target triple for Rust components")
@@ -33,6 +37,9 @@ else()
 endif()
 set(FPRIME_RUST_NATIVE_LIBS "${_FPRIME_RUST_NATIVE_LIBS_DEFAULT}" CACHE STRING
     "System libraries the Rust std needs, linked with the executable (cargo native-static-libs equivalent)")
+option(FPRIME_RUST_VERIFY_LINK "Fail the build when an executable links more than one Rust archive or std" ON)
+# Configuration header of Svc/WasmSequencer read by the build script of its Rust crate
+set(FPRIME_RUST_SPACEWASM_CONFIG_HEADER "WasmSequencerSpacewasmConfig.h")
 set(FPRIME_RUST_SYSTEM_LIBRARIES ${FPRIME_RUST_NATIVE_LIBS})
 message(STATUS "[fprime_rust] cargo: ${FPRIME_RUST_CARGO}; target: ${FPRIME_RUST_TARGET}; profile: ${FPRIME_RUST_PROFILE}")
 register_fprime_target(target/fprime_rust)

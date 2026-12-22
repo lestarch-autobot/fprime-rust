@@ -22,7 +22,7 @@ def test_ut_ac_9_renders_each_kind(tmp_path, kind):
     assert "use crate::widget_base::*;" in rs and "impl Component for Widget" in rs
     assert ("NOTE (queued component)" in rs) == (kind == "queued")
     assert ("sync input port run: Svc.Sched" in fpp) == (kind == "queued")
-    assert 'Widget.rs"' in (out / "CMakeLists.txt").read_text()
+    assert 'Widget.fpp"' in (out / "CMakeLists.txt").read_text()
 
 
 def test_ut_ac_9_rejects_bad_name(tmp_path):

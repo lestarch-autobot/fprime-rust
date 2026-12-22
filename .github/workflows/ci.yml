@@ -1,0 +1,63 @@
+# Tests of the fprime-rust autocoder, runtime crate and CMake integration against the pinned lib/fprime.
+name: "CI"
+
+on:
+  push:
+    branches: [main, devel]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  generator:
+    name: "Generator and runtime (Python ${{ matrix.python-version }})"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: "Install"
+        run: python -m pip install -e '.[test]'
+      - name: "Generator tests"
+        run: python -m pytest
+      - name: "Runtime tests"
+        working-directory: runtime
+        run: cargo test
+
+  fixtures:
+    name: "F Prime fixture project"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: "Install"
+        run: python -m pip install -r lib/fprime/requirements.txt -e '.[test]'
+      - name: "Unit tests over the generated shims"
+        working-directory: tests/project
+        run: |
+          fprime-util generate --ut
+          fprime-util check --all -j4
+      - name: "Build tests"
+        env:
+          FPRIME_RUST_FIXTURE_BUILD: tests/project/build-fprime-automatic-native-ut
+        run: python -m pytest tests/test_build.py

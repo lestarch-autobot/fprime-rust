@@ -23,8 +23,21 @@ GDS stay exactly as they are. It follows the shape of
      from it when absent and is the only file the component author edits.
 3. `fprime-rust-ac crate` runs once per deployment executable and emits one Cargo workspace under
    `<build>/fprime_rust/<EXECUTABLE>/`: one rlib member per Rust component and a `staticlib` root. `cargo build`
-   produces the single `libfprime_rust_<EXECUTABLE>.a` that is linked into the executable, after the shim
-   objects, together with the C++ runtime (`FprimeRust/`) that bridges Rust panics to `FW_ASSERT`.
+   produces the single `libfprime_rust_<EXECUTABLE>.a` that is linked into the executable together with the shims and
+   the C++ runtime (`FprimeRust/`) that bridges Rust panics to `FW_ASSERT`.
+4. `fprime-rust-ac verify` runs after each link and fails the build if the executable holds more than one Rust archive
+   or standard library.
+
+## One Rust standard library per executable
+
+Rust components may come from any number of F Prime modules and libraries: every one of them ends up in the executable's
+single Rust archive, with one Rust standard library, one panic strategy and one version of each crate.
+
+That includes F Prime's own Rust code. `Svc.WasmSequencer` is built on the Rust interpreter `spacewasm`, which F Prime
+links as a second Rust archive; that archive and the one of the Rust components cannot be linked together. When an
+executable has both, `fprime-rust` compiles F Prime's `fprime_spacewasm` crate into the executable's archive instead, at
+the versions F Prime locks. F Prime is not modified and the project does nothing for it. The reasoning is in the
+[SDD](docs/sdd.md#one-rust-standard-library-shared-with-f-primes-wasmsequencer).
 
 Supported FPP types across the FFI: integers, floats, `bool`, enums, strings (borrowed into Rust as `&str`,
 bounded by the carrier capacity, truncated at an interior NUL, invalid UTF-8 replaced by U+FFFD) and aliases of
@@ -38,7 +51,7 @@ read into Rust (parameters and port returns need `string size N`).
 cmake/
   FprimeRust.cmake            # include(FprimeRust): registers the autocoder, the target and the runtime
   autocoder/fprime_rust.cmake # per-module autocoder: fprime-rust-ac bindings
-  target/fprime_rust.cmake    # per-executable target: fprime-rust-ac crate + cargo build + link
+  target/fprime_rust.cmake    # per-executable target: fprime-rust-ac crate + cargo build + link + verify
 FprimeRust/                   # C++ runtime: panic/assert bridge, string assignment, runtime marker
 runtime/                      # Rust runtime crate: CmdResponse, ParamValid, MsgDispatchStatus, panic hook
 src/fprime_rust/autocode/     # the generator (model.py, view.py, names.py, cpp_shim.py, rust_base.py, ...)
@@ -53,7 +66,7 @@ docs/sdd.md                   # the design
 python3 -m venv fprime-venv && source fprime-venv/bin/activate
 pip install -r lib/fprime/requirements.txt
 pip install -e lib/fprime-rust            # provides fprime-rust-ac; pins fprime-fpp-python==4.0.1
-curl https://sh.rustup.rs -sSf | sh       # stable toolchain; cargo must be on PATH
+curl https://sh.rustup.rs -sSf | sh       # stable toolchain, 1.87 or newer with Svc.WasmSequencer; cargo on PATH
 ```
 
 In the project `CMakeLists.txt`, after `include("${FPRIME_FRAMEWORK_PATH}/cmake/FPrime.cmake")`:
@@ -63,14 +76,16 @@ include(FprimeRust)
 ```
 
 and list `lib/fprime-rust` under `library_locations` in `settings.ini`. A Rust component module registers its
-sources as usual:
+model; the implementation `RustCounter.rs` is found next to it:
 
 ```cmake
 register_fprime_module(
     AUTOCODER_INPUTS "${CMAKE_CURRENT_LIST_DIR}/RustCounter.fpp"
-    SOURCES          "${CMAKE_CURRENT_LIST_DIR}/RustCounter.rs"
 )
 ```
+
+`fprime-util generate` creates `RustCounter.rs` from the template when it does not exist. Listing the `.rs` under `SOURCES`
+is allowed once the file exists; F Prime rejects a listed file that is missing.
 
 `fprime-util generate && fprime-util build` then builds the Rust code with the deployment. Unit tests of a Rust
 component are ordinary F Prime GTest unit tests over the generated shim (`fprime-util check`).
@@ -106,6 +121,9 @@ pytest                                   # generator tests (pip install -e ".[te
 (cd tests/project && fprime-util generate --ut && fprime-util check --all)   # C++ fixture unit tests over the shim
 FPRIME_RUST_FIXTURE_BUILD=tests/project/build-fprime-automatic-native-ut pytest tests/test_build.py
 ```
+
+The fixture project and `tests/test_build.py` need the `lib/fprime` submodule (`git submodule update --init --recursive`).
+CI runs all of the above ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## License
 

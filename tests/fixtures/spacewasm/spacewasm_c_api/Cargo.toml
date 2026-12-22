@@ -1,0 +1,25 @@
+[package]
+edition = "2024"
+rust-version = "1.87"
+name = "spacewasm_c_api"
+version = "1.2.3"
+build = "build.rs"
+readme = "README.md"
+
+[features]
+codegen = ["dep:cbindgen"]
+default = ["provide-panic-handler"]
+extra = []
+provide-panic-handler = []
+
+[lib]
+name = "spacewasm_c_api"
+crate-type = ["staticlib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies.spacewasm]
+version = "=1.2.3"
+
+[build-dependencies.cbindgen]
+version = "0.29"
+optional = true

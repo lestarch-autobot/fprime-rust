@@ -80,6 +80,15 @@ impl Component for PassiveFix {
         trace(x * 10 + 1);
     }
 
+    fn scaleIn_handler(&mut self, ctx: &mut Context<'_>, _port_num: FwIndexType, x: f32) -> f64 {
+        let (gain, _valid) = ctx.paramGet_P_GAIN();
+        if ctx.isConnected_scaleOut_OutputPort(0) {
+            ctx.scaleOut_out(0, x) * gain
+        } else {
+            -1.0
+        }
+    }
+
     fn SC_cmd_handler(&mut self, _ctx: &mut Context<'_>, m: Mode) -> CmdResponse {
         match m {
             Mode::ON => CmdResponse::Ok,
