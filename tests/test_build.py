@@ -1,4 +1,4 @@
-"""UT-BUILD-1..7 over a configured F Prime build of tests/project (set FPRIME_RUST_FIXTURE_BUILD to the build cache)
+"""UT-BUILD-1..8 over a configured F Prime build of tests/project (set FPRIME_RUST_FIXTURE_BUILD to the build cache)
 
 The fixture build itself takes minutes: `cd tests/project && fprime-util generate --ut && fprime-util check`, then
 `FPRIME_RUST_FIXTURE_BUILD=tests/project/build-fprime-automatic-native-ut pytest tests/test_build.py`.
@@ -138,3 +138,16 @@ def test_ut_build_7_sequencer_reached_outside_depends_fails_generation_naming_th
                   "target_link_libraries(Comp_ut_exe PRIVATE Svc_WasmSequencer)\n")
     output = generate(framework_project(tmp_path / "project", cmake=executable), "--ut", fails=True)
     assert "FprimeRust::add_Svc_WasmSequencer_to_DEPENDS_of_this_executable" in output and "Comp_ut_exe" in output
+
+
+@needs_fprime
+def test_ut_build_8_cargo_profile_follows_the_build_type_of_an_existing_cache(tmp_path):
+    project = framework_project(tmp_path / "project", annotation="@ C++")
+    build = tmp_path / "build"
+    for options, profile in ((["-DCMAKE_BUILD_TYPE=Release"], "release"), (["-DCMAKE_BUILD_TYPE=Debug"], "dev"),
+                             (["-DFPRIME_RUST_PROFILE=release"], "release")):
+        result = subprocess.run(["cmake", "-S", str(project), "-B", str(build), "-G", "Ninja",
+                                 f"-DFPRIME_FRAMEWORK_PATH={FRAMEWORK}", *options],
+                                capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+        assert f"profile: {profile}\n" in result.stdout

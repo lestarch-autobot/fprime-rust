@@ -232,7 +232,7 @@ def test_unified_lock_keeps_the_versions_and_checksums_fprime_pins(tmp_path: Pat
 
 
 FAKE_CARGO = """#!{python}
-import pathlib, sys
+import hashlib, json, pathlib, sys
 arguments = sys.argv[1:]
 with open({log!r}, "a") as log:
     log.write(" ".join(arguments) + "\\n")
@@ -242,13 +242,18 @@ if "--offline" in arguments and not {cached}:
     sys.exit("not in the cache")
 if not {online}:
     sys.exit("no network")
-(directory / "spacewasm_c_api-1.2.3").mkdir()
+crate = directory / "spacewasm_c_api-1.2.3"
+crate.mkdir()
+(crate / "lib.rs").write_bytes(b"source")
+(crate / ".cargo-checksum.json").write_text(json.dumps(
+    {{"files": {{"lib.rs": hashlib.sha256(b"source").hexdigest()}}, "package": "{checksum}"}}))
 """
 
 
-def fake_cargo(directory: Path, cached: bool, online: bool = True) -> Path:
+def fake_cargo(directory: Path, cached: bool, online: bool = True, checksum: str = "cccc") -> Path:
     cargo = directory / "cargo"
-    cargo.write_text(FAKE_CARGO.format(python=sys.executable, log=str(directory / "log"), cached=cached, online=online))
+    cargo.write_text(FAKE_CARGO.format(python=sys.executable, log=str(directory / "log"), cached=cached, online=online,
+                                       checksum=checksum))
     cargo.chmod(0o755)
     return cargo
 
@@ -272,6 +277,16 @@ def test_missing_registry_crates_name_the_remedy(tmp_path: Path):
     with pytest.raises(CrateError, match=r"(?s)cargo fetch --locked --manifest-path .*no network"):
         SpacewasmSource.vendor(SPACEWASM.crate, str(fake_cargo(tmp_path, cached=False, online=False)), tmp_path / "ws")
     assert not (tmp_path / "ws" / "vendor").exists()
+
+
+def test_unpacked_crate_must_be_the_locked_one(tmp_path: Path):
+    with pytest.raises(CrateError, match="checksum dddd, locked cccc"):
+        SpacewasmSource.vendor(SPACEWASM.crate, str(fake_cargo(tmp_path, cached=True, checksum="dddd")), tmp_path / "other")
+    cargo, workspace = fake_cargo(tmp_path, cached=True), tmp_path / "ws"
+    source = SpacewasmSource.vendor(SPACEWASM.crate, str(cargo), workspace)
+    (source.c_api / "lib.rs").write_text("edited", encoding="utf-8")
+    with pytest.raises(CrateError, match=r"changed files: lib\.rs\)\. Delete .*vendor and generate again"):
+        SpacewasmSource.vendor(SPACEWASM.crate, str(cargo), workspace)
 
 
 def test_unified_workspace_takes_registry_crates_from_itself(tmp_path: Path):
