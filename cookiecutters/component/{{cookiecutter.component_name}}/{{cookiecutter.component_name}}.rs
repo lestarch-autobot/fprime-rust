@@ -24,7 +24,7 @@ impl Component for {{cookiecutter.component_name}} {
     }
 {% endif %}
     fn HELLO_cmd_handler(&mut self, ctx: &mut Context<'_>, greeting: &str) -> CmdResponse {
-        self.hello_count += 1;
+        self.hello_count = self.hello_count.wrapping_add(1);
         ctx.log_ACTIVITY_HI_Hello(greeting);
         ctx.tlmWrite_HelloCount(self.hello_count);
         CmdResponse::Ok
