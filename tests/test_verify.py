@@ -1,4 +1,4 @@
-"""UT-LINK-1..3: `fprime-rust-ac verify` over real links, and its parsing of each linker's map format"""
+"""UT-LINK-1..8: `fprime-rust-ac verify` over real links, and its parsing of each linker's map format"""
 from __future__ import annotations
 
 import shutil
@@ -70,11 +70,28 @@ def test_ut_link_2_two_staticlibs_fail_naming_both_problems(tmp_path: Path, caps
 def test_ut_link_3_map_formats(line: str, tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     padding = " *fill*         0x0000000000400ff0       0x10 \n"
-    assert verify.rust_archives(f"{padding}{line}\nsub/libcxx.a(plain.cpp.o)\n") == {str(tmp_path / "sub" / "liba.a")}
+    assert verify.linked_archives(f"{padding}{line}\nsub/main.o\n") == {str(tmp_path / "sub" / "liba.a")}
 
 
 def test_ut_link_3_map_lines_naming_an_archive_only_as_a_reference_are_ignored():
-    assert verify.rust_archives("libc.so.6                     sub/liba.a(x.y-cgu.0.rcgu.o) (memcpy@@GLIBC_2.14)\n") == set()
+    assert verify.linked_archives("libc.so.6                     sub/liba.a(x.y-cgu.0.rcgu.o) (memcpy@@GLIBC_2.14)\n") == set()
+
+
+@pytest.mark.parametrize("content, rust", [
+    (b"\0_RNvNtCs8uuN1nrGffB_4core9panicking9panic_fmt\0", True),
+    (b"\0_ZN4core9panicking9panic_fmt17h0123456789abcdefE\0", True),
+    (b"\0GCC: (Ubuntu) 13.2.0\0rustc version 1.87.0 (17067e9ac 2025-05-09)\0", True),
+    (b"\0_ZN2Fw9ObjBaseC2EPKc\0_ZN4core6EngineC2Ev\0_RemoteControl\0GCC: (Ubuntu) 13.2.0\0", False),
+])
+def test_ut_link_3_rust_archives_are_known_by_content(content: bytes, rust: bool, tmp_path: Path):
+    (tmp_path / "liba.a").write_bytes(b"!<arch>\n" + content)
+    assert verify.holds_rust(tmp_path / "liba.a") == rust
+
+
+def test_ut_link_3_unreadable_archives_are_reported(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    problem, = verify.check_link("gone/liba.a(x.o)\n", tmp_path / "liba.a")
+    assert "cannot be read" in problem and str(tmp_path / "gone" / "liba.a") in problem
 
 
 def lock(path: Path, version: str) -> Path:
@@ -96,6 +113,78 @@ def test_ut_link_5_two_toolchains_are_reported():
     commits = [b"/rustc/" + digit * 40 + b"/library/core/src/x.rs" for digit in (b"a", b"b")]
     assert verify.check_image(commits[0] * 2) == []
     assert "std of 2 Rust toolchains" in verify.check_image(b"".join(commits))[0]
+
+
+NO_STD = """#![no_std]
+#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! {{ loop {{}} }}
+#[no_mangle] pub extern "C" fn {name}(x: u32) -> u32 {{ x }}
+"""
+
+
+def renamed_members(archive: Path) -> Path:
+    """``archive`` repacked with member names that say nothing about rustc"""
+    unpacked = archive.parent / f"{archive.stem}-members"
+    unpacked.mkdir()
+    subprocess.run(["ar", "x", str(archive)], check=True, cwd=unpacked)
+    archive.unlink()
+    for number, member in enumerate(sorted(unpacked.iterdir())):
+        member.rename(unpacked / f"part{number}.o")
+    subprocess.run(["ar", "crs", str(archive), *sorted(path.name for path in unpacked.iterdir())], check=True, cwd=unpacked)
+    return archive
+
+
+@needs_toolchain
+def test_ut_link_7_a_second_rust_archive_is_found_whatever_its_members_are_called(tmp_path: Path, capsys):
+    """The second archive contributes one function: no runtime symbol, no `core`, no telling member name"""
+    one = staticlib(tmp_path, "one", RUST.format(name="one") + MARKER)
+    two = renamed_members(staticlib(tmp_path, "two", NO_STD.format(name="two")))
+    assert main(link(tmp_path, "one(1) + two(2)", [one, two])) == 1
+    errors = capsys.readouterr().err
+    assert "the link took them from" in errors and str(two) in errors
+
+
+LINK_PROJECT = """
+cmake_minimum_required(VERSION 3.24)
+project(Link C)
+list(APPEND CMAKE_MODULE_PATH "{cmake}")
+set(FPRIME_RUST_AC "{tool}")
+set(FPRIME_RUST_VERIFY_LINK ON)
+include(FprimeRustVerifyLink)
+add_executable(accepted accepted.c)
+target_link_libraries(accepted PRIVATE "{one}" pthread dl m)
+add_executable(rejected main.c)
+target_link_libraries(rejected PRIVATE "{one}" "{two}" pthread dl m)
+foreach(NAME IN ITEMS accepted rejected)
+    file(MAKE_DIRECTORY "${{CMAKE_CURRENT_BINARY_DIR}}/fprime_rust/${{NAME}}")
+    file(TOUCH "${{CMAKE_CURRENT_BINARY_DIR}}/fprime_rust/${{NAME}}/Cargo.lock")
+    target_link_options(${{NAME}} PRIVATE "LINKER:-u,fprime_rust_runtime_marker" "LINKER:--allow-multiple-definition")
+    fprime_rust_verify_link(${{NAME}} "{one}")
+    add_custom_command(TARGET ${{NAME}} POST_BUILD COMMAND "${{CMAKE_COMMAND}}" -E touch ${{NAME}}.installed)
+endforeach()
+"""
+
+
+@needs_toolchain
+@pytest.mark.skipif(shutil.which("cmake") is None or shutil.which("fprime-rust-ac") is None, reason="needs cmake and fprime-rust-ac")
+@pytest.mark.parametrize("generator, program", [("Ninja", "ninja"), ("Unix Makefiles", "make")])
+def test_ut_link_8_a_rejected_executable_fails_every_build(generator: str, program: str, tmp_path: Path):
+    """...and is neither left in the build tree nor passed on to later post-build steps, such as F Prime's install"""
+    if shutil.which(program) is None:
+        pytest.skip(f"{program} not on PATH")
+    one = staticlib(tmp_path, "one", RUST.format(name="one") + MARKER)
+    two = staticlib(tmp_path, "two", RUST.format(name="two"))
+    (tmp_path / "main.c").write_text(C_MAIN % "one(1) + two(2)", encoding="utf-8")
+    (tmp_path / "accepted.c").write_text(C_MAIN % "one(1)", encoding="utf-8")
+    (tmp_path / "CMakeLists.txt").write_text(LINK_PROJECT.format(
+        cmake=Path(__file__).resolve().parents[1] / "cmake", tool=shutil.which("fprime-rust-ac"), one=one, two=two), encoding="utf-8")
+    build = tmp_path / "build"
+    subprocess.run(["cmake", "-S", str(tmp_path), "-B", str(build), "-G", generator], check=True, capture_output=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "accepted"], check=True, capture_output=True)
+    assert (build / "accepted").is_file() and (build / "accepted.installed").is_file()
+    for _ in range(2):
+        result = subprocess.run(["cmake", "--build", str(build), "--target", "rejected"], capture_output=True, text=True, check=False)
+        assert result.returncode != 0 and "copies of the Rust core library" in result.stdout + result.stderr
+        assert not (build / "rejected").exists() and not (build / "rejected.installed").exists()
 
 
 MARKER_SYMBOL = "0000000000001000 T fprime_rust_runtime_marker\n"

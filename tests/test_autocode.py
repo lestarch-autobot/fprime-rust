@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from pathlib import Path
 from typing import Dict, List
 
@@ -228,6 +229,60 @@ def test_unified_lock_keeps_the_versions_and_checksums_fprime_pins(tmp_path: Pat
     assert packages["spacewasm_c_api"]["version"] == pinned["spacewasm_c_api"]["version"]
     assert "source" not in packages["spacewasm_c_api"]
     assert packages["fprime_rust_Deploy"]["dependencies"] == ["fprime-rust", "fprime_spacewasm", "ns_a"]
+
+
+FAKE_CARGO = """#!{python}
+import pathlib, sys
+arguments = sys.argv[1:]
+with open({log!r}, "a") as log:
+    log.write(" ".join(arguments) + "\\n")
+directory = pathlib.Path(arguments[arguments.index("--manifest-path") + 2])
+directory.mkdir()
+if "--offline" in arguments and not {cached}:
+    sys.exit("not in the cache")
+if not {online}:
+    sys.exit("no network")
+(directory / "spacewasm_c_api-1.2.3").mkdir()
+"""
+
+
+def fake_cargo(directory: Path, cached: bool, online: bool = True) -> Path:
+    cargo = directory / "cargo"
+    cargo.write_text(FAKE_CARGO.format(python=sys.executable, log=str(directory / "log"), cached=cached, online=online))
+    cargo.chmod(0o755)
+    return cargo
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_registry_crates_are_unpacked_into_the_workspace_once(tmp_path: Path, cached: bool):
+    cargo, workspace = fake_cargo(tmp_path, cached), tmp_path / "ws"
+    for _ in range(2):
+        source = SpacewasmSource.vendor(SPACEWASM.crate, str(cargo), workspace)
+        assert source.c_api == workspace / "vendor" / "spacewasm_c_api-1.2.3" and source.c_api.is_dir()
+    calls = (tmp_path / "log").read_text().splitlines()
+    assert len(calls) == (1 if cached else 2) and all("vendor --locked --versioned-dirs" in call for call in calls)
+    assert calls[0].endswith("--offline")
+    # Another lock file: unpacked again
+    (workspace / "vendor" / ".Cargo.lock").write_text("version = 4\n")
+    SpacewasmSource.vendor(SPACEWASM.crate, str(cargo), workspace)
+    assert len((tmp_path / "log").read_text().splitlines()) > len(calls)
+
+
+def test_missing_registry_crates_name_the_remedy(tmp_path: Path):
+    with pytest.raises(CrateError, match=r"(?s)cargo fetch --locked --manifest-path .*no network"):
+        SpacewasmSource.vendor(SPACEWASM.crate, str(fake_cargo(tmp_path, cached=False, online=False)), tmp_path / "ws")
+    assert not (tmp_path / "ws" / "vendor").exists()
+
+
+def test_unified_workspace_takes_registry_crates_from_itself(tmp_path: Path):
+    source = unified(tmp_path)[".cargo/config.toml"]["source"]
+    assert source == {"crates-io": {"replace-with": "vendored"}, "vendored": {"directory": "vendor"}}
+
+
+def test_overflow_checks_follow_the_profile(tmp_path: Path):
+    profiles = unified(tmp_path)["Cargo.toml"]["profile"]
+    assert profiles["dev"]["overflow-checks"] is True and profiles["release"]["overflow-checks"] is False
+    assert all(profile["panic"] == "abort" and profile["lto"] is True for profile in profiles.values())
 
 
 def test_foreign_spacewasm_crate_is_rejected(tmp_path: Path):

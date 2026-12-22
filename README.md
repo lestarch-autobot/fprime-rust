@@ -67,6 +67,7 @@ python3 -m venv fprime-venv && source fprime-venv/bin/activate
 pip install -r lib/fprime/requirements.txt
 pip install -e lib/fprime-rust            # provides fprime-rust-ac; pins fprime-fpp-python==4.0.1
 curl https://sh.rustup.rs -sSf | sh       # stable toolchain, 1.87 or newer with Svc.WasmSequencer; cargo on PATH
+                                          # (CI tests 1.87.0 and 1.100.0)
 ```
 
 In the project `CMakeLists.txt`, after `include("${FPRIME_FRAMEWORK_PATH}/cmake/FPrime.cmake")`:
@@ -88,7 +89,11 @@ register_fprime_module(
 is allowed once the file exists; F Prime rejects a listed file that is missing.
 
 `fprime-util generate && fprime-util build` then builds the Rust code with the deployment. Unit tests of a Rust
-component are ordinary F Prime GTest unit tests over the generated shim (`fprime-util check`).
+component are ordinary F Prime GTest unit tests over the generated shim (`fprime-util check`). Unit-test and other `Debug`
+builds use cargo's `dev` profile, with overflow checks; all others use `release`.
+
+With `Svc.WasmSequencer` in the deployment, the first `generate` downloads three crates from crates.io. For a machine without
+network access see [the SDD](docs/sdd.md#one-rust-standard-library-shared-with-f-primes-wasmsequencer).
 
 ## Writing a component
 

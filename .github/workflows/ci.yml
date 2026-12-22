@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Oldest supported pair and the pair the fixtures job uses
+          # The oldest and the newest supported pair
           - python-version: "3.10"
             rust: "1.87.0"
           - python-version: "3.13"
@@ -46,9 +46,14 @@ jobs:
         run: cargo test
 
   fixtures:
-    name: "F Prime fixture project"
+    name: "F Prime fixture project (Rust ${{ matrix.rust }})"
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum of F Prime's fprime_spacewasm, and the version the reference deployment uses
+        rust: ["1.87.0", "1.100.0"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,7 +63,7 @@ jobs:
         with:
           python-version: "3.10"
       - name: "Rust toolchain"
-        run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+        run: rustup toolchain install "${{ matrix.rust }}" --profile minimal && rustup default "${{ matrix.rust }}"
       - name: "Install"
         run: python -m pip install -r lib/fprime/requirements.txt -e '.[test]'
       - name: "Unit tests over the generated shims"

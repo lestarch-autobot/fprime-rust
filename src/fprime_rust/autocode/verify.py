@@ -19,13 +19,18 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from .cargo_files import load_toml
 
 #: `<archive>.a(<member>)` (GNU ld, lld) or `<archive>.a[<index>](<member>)` (Apple ld). The line starts with the archive
-#: (no two spaces in a row: those separate map columns) or with one of the linkers' address columns. rustc names its
-#: objects `*.rcgu.o`.
-RUST_MEMBER = re.compile(
+#: (no two spaces in a row: those separate map columns) or with one of the linkers' address columns.
+ARCHIVE_MEMBER = re.compile(
     r"^(?:[ \t]*(?:\S+[ \t]+)?0x[0-9a-fA-F]+[ \t]+0x[0-9a-fA-F]+[ \t]+"  # GNU ld: [section] address size
     r"|[ \t]*(?:[0-9a-fA-F]+[ \t]+){3}\d+[ \t]+"  # lld: vma lma size align
     r"|\[[ \t]*\d+\][ \t]+)?"  # Apple ld: [ file index]
-    r"(?P<archive>\S(?:[^\n(\[\t ]| (?! ))*\.(?:a|lib))(?:\[\d+\])?\([^()\n]*\.rcgu\.o\)", re.MULTILINE)
+    r"(?P<archive>\S(?:[^\n(\[\t ]| (?! ))*\.(?:a|lib|rlib))(?:\[\d+\])?\([^()\n]+\)", re.MULTILINE)
+#: What rustc leaves in an archive whatever its members are called: the standard library's symbols, v0 or legacy
+#: mangled (every Rust staticlib bundles `core`), or the compiler's name in an object's comment section
+RUST_CODE = re.compile(
+    rb"_R[0-9A-Za-z_.$]*Cs[0-9A-Za-z]+_(?:4core|5alloc|3std|17compiler_builtins)"
+    rb"|_ZN(?:4core|5alloc|3std|17compiler_builtins)[0-9A-Za-z_.$]+17h[0-9a-f]{16}E"
+    rb"|rustc version \d+\.\d+\.\d+")
 #: Symbol lines of `nm`: address, type letter, name
 SYMBOL = re.compile(r"^[0-9a-fA-F]+ (?P<type>[A-Za-z]) (?P<name>\S+)$", re.MULTILINE)
 #: Crates that exist once per Rust std; v0-mangled names carry `Cs<disambiguator>_<length><crate>`
@@ -40,9 +45,14 @@ PANIC_FMT = re.compile(r"_?(?:_RNvNtCs[0-9A-Za-z]+_4core9panicking9panic_fmt|_ZN
 RUSTC_SOURCE = re.compile(rb"/rustc/([0-9a-f]{40})/library/")
 
 
-def rust_archives(link_map: str) -> Set[str]:
-    """Archives that contributed at least one rustc object to the link"""
-    return {os.path.realpath(match["archive"]) for match in RUST_MEMBER.finditer(link_map)}
+def linked_archives(link_map: str) -> Set[str]:
+    """Archives that contributed at least one member to the link"""
+    return {os.path.realpath(match["archive"]) for match in ARCHIVE_MEMBER.finditer(link_map)}
+
+
+def holds_rust(archive: Path) -> bool:
+    """Whether rustc compiled any part of ``archive``"""
+    return RUST_CODE.search(archive.read_bytes()) is not None
 
 
 def defined_symbols(nm_output: str) -> Counter:
@@ -69,7 +79,11 @@ def embedded_versions(image: bytes, crate: str) -> Set[str]:
 
 
 def check_link(link_map: str, archive: Path) -> List[str]:
-    found, expected = rust_archives(link_map), os.path.realpath(archive)
+    linked, expected = linked_archives(link_map), os.path.realpath(archive)
+    unreadable = sorted(path for path in linked if not os.path.isfile(path))
+    if unreadable:
+        return [f"the linker map names archives that cannot be read: {', '.join(unreadable)}"]
+    found = {path for path in linked if holds_rust(Path(path))}
     if found == {expected}:
         return []
     listing = ", ".join(sorted(found)) or "none"
