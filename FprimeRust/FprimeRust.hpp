@@ -20,6 +20,9 @@ extern "C" {
 //! Runtime marker defined by the Rust runtime crate; exactly one definition per executable (REQ-FprimeRust-020)
 U32 fprime_rust_runtime_marker();
 
+//! Defined by the Rust runtime crate: route every Rust panic of the process to fprime_rust_assert. Idempotent.
+void fprime_rust_install_panic_hook();
+
 //! Rust panic bridge: log `msg`, report `file:line` to the F Prime assertion hook, then abort
 void fprime_rust_assert(const CHAR* file, FwSizeType fileLength, U32 line, const CHAR* msg, FwSizeType msgLength);
 

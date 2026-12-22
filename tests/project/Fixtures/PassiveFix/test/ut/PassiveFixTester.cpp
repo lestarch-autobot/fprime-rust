@@ -39,6 +39,11 @@ U32 PassiveFixTester::from_vOut_handler(FwIndexType portNum, U32 a, const Fw::St
     return 100;
 }
 
+F64 PassiveFixTester::from_scaleOut_handler(FwIndexType portNum, F32 x) {
+    this->pushFromPortEntry_scaleOut(x);
+    return 0.25;
+}
+
 // ----------------------------------------------------------------------
 // Tests
 // ----------------------------------------------------------------------
@@ -147,6 +152,17 @@ void PassiveFixTester::UT_SHIM_10_stringTruncationNulAndInvalidUtf8() {
     Fw::String invalid("\xFF" "A");
     this->invoke_to_strIn(0, invalid);
     ASSERT_TLM_T_STR(1, "\xEF\xBF\xBD" "A");
+}
+
+void PassiveFixTester::UT_SHIM_11_floatCarriersAndUnconnectedOutputPort() {
+    this->component.loadParameters();
+    ASSERT_EQ(this->invoke_to_scaleIn(0, 1.5f), 0.25 * 2.0);
+    ASSERT_from_scaleOut_SIZE(1);
+    ASSERT_from_scaleOut(0, 1.5f);
+    PassiveFix unconnected("unconnected");
+    unconnected.init(0);
+    ASSERT_EQ(unconnected.get_scaleIn_InputPort(0)->invoke(1.5f), -1.0);
+    ASSERT_from_scaleOut_SIZE(1);
 }
 
 void PassiveFixTester::panicInHandler() {

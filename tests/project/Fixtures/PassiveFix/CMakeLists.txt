@@ -3,6 +3,7 @@ register_fprime_module(
         "${CMAKE_CURRENT_LIST_DIR}/PassiveFix.fpp"
     SOURCES
         "${CMAKE_CURRENT_LIST_DIR}/PassiveFix.rs"
+        "${CMAKE_CURRENT_LIST_DIR}/unconnected.rs"
     DEPENDS
         Fixtures_Ports
 )

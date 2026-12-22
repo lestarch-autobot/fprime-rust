@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from pathlib import Path
 from typing import Dict, List
 
@@ -11,11 +12,14 @@ import pytest
 from conftest import COMPONENTS, FIXTURES, framework_closure, write_cache
 from fprime_rust.autocode import names
 from fprime_rust.autocode.__main__ import bindings_files, component_specs, main, parse_member
-from fprime_rust.autocode.crate import workspace_files
+from fprime_rust.autocode.cargo_files import CrateError, load_toml
+from fprime_rust.autocode.crate import SpacewasmSource, workspace_files
 from fprime_rust.autocode.model import load_module_model
 from fprime_rust.autocode.view import ModelView, UnsupportedElement
 
 RICH = COMPONENTS / "Rich.fpp"
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+SPACEWASM = SpacewasmSource(FIXTURES / "spacewasm" / "fprime_spacewasm", FIXTURES / "spacewasm" / "spacewasm_c_api")
 
 
 def rich_view(build_dir: Path):
@@ -173,18 +177,129 @@ module Fx {{
 
 def test_workspace_has_one_member_per_component_and_a_staticlib_root(tmp_path: Path):
     members = [parse_member(f"Ns.{name}=/gen/{name.lower()}_base.rs=/src/{name}.rs") for name in ("A", "B")]
-    files = workspace_files(tmp_path, "Deploy", Path("/runtime"), members)
+    files = workspace_files(tmp_path, "Deploy", RUNTIME, members)
     manifest = files[tmp_path / "Cargo.toml"]
     assert "[workspace]" in manifest and 'members = ["ns_a", "ns_b", "fprime_rust_Deploy"]' in manifest
     root = files[tmp_path / "fprime_rust_Deploy" / "Cargo.toml"]
     assert 'crate-type = ["staticlib"]' in root and 'name = "fprime_rust_Deploy"' in root
     lib = files[tmp_path / "fprime_rust_Deploy" / "src" / "lib.rs"]
     assert "pub use ns_a;" in lib and "pub use ns_b;" in lib
-    assert len(files) == 1 + 2 * (len(members) + 1)
+    assert len(files) == 2 + 2 * (len(members) + 1)
+    assert not any("spacewasm" in content for content in files.values())
     for member in members:
         member_manifest = files[tmp_path / member.name / "Cargo.toml"]
         assert 'crate-type = ["rlib"]' in member_manifest
         assert 'panic = "abort"' in manifest
+
+
+# UT-AC-10 -----------------------------------------------------------------------------------------------------
+
+def unified(tmp_path: Path, source: SpacewasmSource = SPACEWASM) -> Dict[str, dict]:
+    """TOML files of a workspace with component Ns.A and the sequencer, by path relative to the workspace"""
+    member = parse_member("Ns.A=/gen/a_base.rs=/src/A.rs")
+    files = workspace_files(tmp_path / "ws", "Deploy", RUNTIME, [member], source)
+    for path, content in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return {path.relative_to(tmp_path / "ws").as_posix(): load_toml(path)
+            for path in files if path.suffix in (".toml", ".lock")}
+
+
+def test_spacewasm_joins_the_workspace_as_rlibs_without_a_panic_handler(tmp_path: Path):
+    files = unified(tmp_path)
+    assert files["Cargo.toml"]["workspace"]["members"] == ["ns_a", "fprime_spacewasm", "spacewasm_c_api", "fprime_rust_Deploy"]
+    assert "fprime_spacewasm" in files["fprime_rust_Deploy/Cargo.toml"]["dependencies"]
+    staticlibs = [path for path, content in files.items() if "staticlib" in content.get("lib", {}).get("crate-type", [])]
+    assert staticlibs == ["fprime_rust_Deploy/Cargo.toml"]
+    wrapper, c_api = files["fprime_spacewasm/Cargo.toml"], files["spacewasm_c_api/Cargo.toml"]
+    assert wrapper["lib"]["path"] == str(SPACEWASM.crate / "src" / "lib.rs")
+    assert wrapper["package"]["build"] == str(SPACEWASM.crate / "build.rs")
+    assert wrapper["dependencies"] == {"spacewasm_c_api": {"path": "../spacewasm_c_api", "features": ["extra"]},
+                                       "spacewasm": "=1.2.3"}
+    assert "profile" not in wrapper
+    # `default` would bring `provide-panic-handler` back; optional dependencies are not in F Prime's lock
+    assert c_api["features"] == {"codegen": [], "extra": [], "provide-panic-handler": []}
+    assert c_api["dependencies"] == {"spacewasm": {"version": "=1.2.3"}} and "build-dependencies" not in c_api
+
+
+def test_unified_lock_keeps_the_versions_and_checksums_fprime_pins(tmp_path: Path):
+    packages = {package["name"]: package for package in unified(tmp_path)["Cargo.lock"]["package"]}
+    pinned = {package["name"]: package for package in load_toml(SPACEWASM.crate / "Cargo.lock")["package"]}
+    assert packages["spacewasm"] == pinned["spacewasm"] and packages["libm"] == pinned["libm"]
+    assert packages["spacewasm_c_api"]["version"] == pinned["spacewasm_c_api"]["version"]
+    assert "source" not in packages["spacewasm_c_api"]
+    assert packages["fprime_rust_Deploy"]["dependencies"] == ["fprime-rust", "fprime_spacewasm", "ns_a"]
+
+
+FAKE_CARGO = """#!{python}
+import pathlib, sys
+arguments = sys.argv[1:]
+with open({log!r}, "a") as log:
+    log.write(" ".join(arguments) + "\\n")
+directory = pathlib.Path(arguments[arguments.index("--manifest-path") + 2])
+directory.mkdir()
+if "--offline" in arguments and not {cached}:
+    sys.exit("not in the cache")
+if not {online}:
+    sys.exit("no network")
+(directory / "spacewasm_c_api-1.2.3").mkdir()
+"""
+
+
+def fake_cargo(directory: Path, cached: bool, online: bool = True) -> Path:
+    cargo = directory / "cargo"
+    cargo.write_text(FAKE_CARGO.format(python=sys.executable, log=str(directory / "log"), cached=cached, online=online))
+    cargo.chmod(0o755)
+    return cargo
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_registry_crates_are_unpacked_into_the_workspace_once(tmp_path: Path, cached: bool):
+    cargo, workspace = fake_cargo(tmp_path, cached), tmp_path / "ws"
+    for _ in range(2):
+        source = SpacewasmSource.vendor(SPACEWASM.crate, str(cargo), workspace)
+        assert source.c_api == workspace / "vendor" / "spacewasm_c_api-1.2.3" and source.c_api.is_dir()
+    calls = (tmp_path / "log").read_text().splitlines()
+    assert len(calls) == (1 if cached else 2) and all("vendor --locked --versioned-dirs" in call for call in calls)
+    assert calls[0].endswith("--offline")
+    # Another lock file: unpacked again
+    (workspace / "vendor" / ".Cargo.lock").write_text("version = 4\n")
+    SpacewasmSource.vendor(SPACEWASM.crate, str(cargo), workspace)
+    assert len((tmp_path / "log").read_text().splitlines()) > len(calls)
+
+
+def test_missing_registry_crates_name_the_remedy(tmp_path: Path):
+    with pytest.raises(CrateError, match=r"(?s)cargo fetch --locked --manifest-path .*no network"):
+        SpacewasmSource.vendor(SPACEWASM.crate, str(fake_cargo(tmp_path, cached=False, online=False)), tmp_path / "ws")
+    assert not (tmp_path / "ws" / "vendor").exists()
+
+
+def test_unified_workspace_takes_registry_crates_from_itself(tmp_path: Path):
+    source = unified(tmp_path)[".cargo/config.toml"]["source"]
+    assert source == {"crates-io": {"replace-with": "vendored"}, "vendored": {"directory": "vendor"}}
+
+
+def test_overflow_checks_follow_the_profile(tmp_path: Path):
+    profiles = unified(tmp_path)["Cargo.toml"]["profile"]
+    assert profiles["dev"]["overflow-checks"] is True and profiles["release"]["overflow-checks"] is False
+    assert all(profile["panic"] == "abort" and profile["lto"] is True for profile in profiles.values())
+
+
+def test_foreign_spacewasm_crate_is_rejected(tmp_path: Path):
+    with pytest.raises(CrateError, match="not F Prime's fprime_spacewasm crate"):
+        unified(tmp_path, SpacewasmSource(SPACEWASM.c_api, SPACEWASM.c_api))
+    with pytest.raises(CrateError, match="cannot read"):
+        unified(tmp_path, SpacewasmSource(tmp_path / "missing", SPACEWASM.c_api))
+
+
+# UT-AC-11 -----------------------------------------------------------------------------------------------------
+
+def test_output_ports_can_be_tested_for_a_connection(build_dir: Path, tmp_path: Path):
+    out = tmp_path / "out"
+    files = bindings_files(build_dir, out, [FIXTURES], [RICH])
+    port = rich_view(build_dir).output_ports[0]
+    assert f"pub fn isConnected_{port.name}_OutputPort(&self, port_num: FwIndexType) -> bool" in files[out / "rich_base.rs"]
+    assert f"fprSelf->isConnected_{port.name}_OutputPort(fprPortNum)" in files[out / "Rich.cpp"]
 
 
 # UT-AC-7 ------------------------------------------------------------------------------------------------------
@@ -195,7 +310,7 @@ def test_two_runs_are_byte_identical(build_dir: Path, tmp_path: Path):
     second = digest(bindings_files(build_dir, out, [FIXTURES], [RICH]))
     assert first == second and first
     members = [parse_member("Fx.Rich=/gen/rich_base.rs=/src/Rich.rs")]
-    assert digest(workspace_files(out, "D", Path("/r"), members)) == digest(workspace_files(out, "D", Path("/r"), members))
+    assert digest(workspace_files(out, "D", RUNTIME, members)) == digest(workspace_files(out, "D", RUNTIME, members))
 
 
 # UT-AC-8 ------------------------------------------------------------------------------------------------------

@@ -45,6 +45,10 @@ def out(view: ComponentView, port: Port) -> str:
     return ffi(view, f"{port.name}_out")
 
 
+def is_connected(view: ComponentView, port: Port) -> str:
+    return ffi(view, f"isConnected_{port.name}")
+
+
 def internal_invoke(view: ComponentView, port: InternalPort) -> str:
     return ffi(view, f"{port.name}_internal_invoke")
 
@@ -73,6 +77,10 @@ def cpp_handler(port: Port) -> str:
 
 def cpp_out(port: Port) -> str:
     return f"{port.name}_out"
+
+
+def cpp_is_connected(port: Port) -> str:
+    return f"isConnected_{port.name}_OutputPort"
 
 
 def cpp_internal_handler(port: InternalPort) -> str:
@@ -111,6 +119,10 @@ def rust_handler(port: Port) -> str:
 
 def rust_out(port: Port) -> str:
     return f"{port.name}_out"
+
+
+def rust_is_connected(port: Port) -> str:
+    return f"isConnected_{port.name}_OutputPort"
 
 
 def rust_internal_handler(port: InternalPort) -> str:

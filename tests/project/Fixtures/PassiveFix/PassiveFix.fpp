@@ -1,12 +1,14 @@
 module Fix {
-  @ PassiveFix shim fixture: UT-SHIM-1/2/3/4/5/7/8/10
+  @ PassiveFix shim fixture: UT-SHIM-1/2/3/4/5/7/8/10/11
   @ fprime-rust
   passive component PassiveFix {
     sync input port sIn: Val
     guarded input port gIn: Val
     sync input port strIn: Str
     sync input port slowIn: Plain
+    sync input port scaleIn: Scale
     output port vOut: Val
+    output port scaleOut: Scale
     output port sOut: Str
     command recv port cmdIn
     command reg port cmdRegOut
@@ -47,6 +49,7 @@ module Fix {
 
     param P_U32: U32 default 3
     param P_NODEF: U32
+    param P_GAIN: F64 default 2.0
 
     event E_ALO(x: U32) severity activity low format "{}"
     event E_AHI(x: U32) severity activity high format "{}"

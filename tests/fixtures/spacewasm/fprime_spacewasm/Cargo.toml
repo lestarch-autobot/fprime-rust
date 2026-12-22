@@ -1,0 +1,20 @@
+[package]
+name = "fprime_spacewasm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+
+[lib]
+name = "fprime_spacewasm"
+crate-type = ["staticlib"]
+
+[dependencies]
+spacewasm_c_api = { version = "=1.2.3", default-features = false, features = [
+    "provide-panic-handler",
+    "extra",
+] }
+spacewasm = "=1.2.3"
+
+[profile.release]
+panic = "abort"

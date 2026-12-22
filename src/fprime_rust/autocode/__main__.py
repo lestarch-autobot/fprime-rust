@@ -2,19 +2,24 @@
 
 ``bindings``: generate the C++ shim, Rust base module and template of every ``@ fprime-rust`` component in a
 module's translation units (model from ``fpp-cache/stdout.txt``). ``crate``: emit the deployment workspace.
-Both accept ``--dry-run`` to list the files that would be written, one per line, without writing.
+Both accept ``--dry-run`` to list the files that would be written, one per line, without writing. ``verify``:
+fail when a linked executable holds more than one Rust archive or std.
 """
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List
 
 from . import cpp_shim, rust_base, rust_template
-from .crate import CrateMember, workspace_files, write_if_changed
+from .cargo_files import CrateError
+from .crate import CrateMember, SpacewasmSource, workspace_files, write_if_changed
 from .model import ModelError, load_module_model
+from .verify import verify
 from .view import ModelView, UnsupportedElement
 
 
@@ -90,8 +95,27 @@ def build_parser() -> argparse.ArgumentParser:
     crate.add_argument("--target", required=True, help="executable name; the archive is libfprime_rust_<target>.a")
     crate.add_argument("--runtime", type=Path, required=True, help="path of the fprime-rust runtime crate")
     crate.add_argument("--component", type=parse_member, action="append", default=[], help="Ns.Comp=<base.rs>=<Comp.rs>")
+    crate.add_argument("--spacewasm", type=Path, help="F Prime's Svc/WasmSequencer/fprime_spacewasm, absorbed as a member")
+    crate.add_argument("--cargo", default="cargo", help="cargo executable fetching the locked crates of --spacewasm")
     crate.add_argument("--dry-run", action="store_true")
+    link = sub.add_parser("verify", help="check that a linked executable holds one Rust archive and one Rust std")
+    link.add_argument("--executable", type=Path, required=True)
+    link.add_argument("--map", type=Path, required=True, help="linker map of the executable")
+    link.add_argument("--archive", type=Path, required=True, help="the one Rust archive the executable may link")
+    link.add_argument("--lock", type=Path, required=True, help="Cargo.lock of the unified workspace")
+    link.add_argument("--nm", default="nm")
+    link.add_argument("--spacewasm", type=Path, help="F Prime's fprime_spacewasm crate, whose locked versions must be linked")
+    link.add_argument("--remove-rejected", action="store_true", help="delete the executable when a check fails")
     return parser
+
+
+def crate_files(args: argparse.Namespace) -> Dict[Path, str]:
+    """Files of the ``crate`` subcommand; with ``--spacewasm`` its registry crates are unpacked into the workspace first"""
+    if not args.spacewasm:
+        return workspace_files(args.output_directory, args.target, args.runtime, args.component)
+    with tempfile.TemporaryDirectory() as scratch:  # --dry-run writes nothing to the output directory
+        source = SpacewasmSource.vendor(args.spacewasm, args.cargo, Path(scratch) if args.dry_run else args.output_directory)
+        return workspace_files(args.output_directory, args.target, args.runtime, args.component, source)
 
 
 def emit(files: Dict[Path, str], dry_run: bool) -> None:
@@ -111,9 +135,16 @@ def main(argv: List[str] = None) -> int:
             for spec in component_specs(args.build_dir, args.output_directory, args.prefixes, args.translation_units):
                 print(spec)
             return 0
+        elif args.command == "verify":
+            problems = verify(args.executable, args.map, args.archive, args.lock, args.nm, args.spacewasm)
+            for problem in problems:
+                print(f"[ERROR] fprime-rust-ac verify: {args.executable.name}: {problem}", file=sys.stderr)
+            if problems and args.remove_rejected:
+                args.executable.unlink()
+            return 1 if problems else 0
         else:
-            files = workspace_files(args.output_directory, args.target, args.runtime, args.component)
-    except (ModelError, UnsupportedElement) as error:
+            files = crate_files(args)
+    except (CrateError, ModelError, UnsupportedElement, OSError, subprocess.CalledProcessError) as error:
         print(f"[ERROR] fprime-rust-ac: {error}", file=sys.stderr)
         return 1
     emit(files, args.dry_run)

@@ -25,6 +25,11 @@ def rust_return_type(type_: Optional[TypeInfo]) -> str:
     return " -> String" if type_.kind == "string" else f" -> {type_.rust}"
 
 
+def zero_literal(type_: TypeInfo) -> str:
+    """Initial value of the FFI carrier of ``type_``"""
+    return "0.0" if type_.kind == "float" else "0"
+
+
 def ffi_params_rust(params: List[Param]) -> List[str]:
     out = []
     for param in params:
@@ -148,6 +153,9 @@ def _context_block(view: ComponentView) -> List[str]:
                   f"    pub fn {names.rust_out(port)}({params}){rust_return_type(port.returns)} {{"]
         lines += _call_with_result(f"ffi::{names.out(view, port)}", args, port.returns)
         lines.append("    }")
+        lines += ["", f"    /// Whether output port `{port.name}` is connected; invoking an unconnected port asserts",
+                  f"    pub fn {names.rust_is_connected(port)}(&self, port_num: FwIndexType) -> bool {{",
+                  f"        unsafe {{ ffi::{names.is_connected(view, port)}(self.raw.component, port_num) != 0 }}", "    }"]
     for port in view.internal_ports:
         params = ", ".join(["&mut self"] + user_params(port.params))
         args = ["self.raw.component"] + encode_args(port.params)
@@ -165,7 +173,7 @@ def _context_block(view: ComponentView) -> List[str]:
                       f"        let valid = unsafe {{ ffi::{names.param_get(view, parameter)}(self.raw.component, buffer.as_mut_ptr(), buffer.len() as FwSizeType, &mut length) }};",
                       "        let value = String::from_utf8_lossy(&buffer[..length as usize]).into_owned();"]
         else:
-            lines += [f"        let mut carrier: {type_.ffi} = 0;",
+            lines += [f"        let mut carrier: {type_.ffi} = {zero_literal(type_)};",
                       f"        let valid = unsafe {{ ffi::{names.param_get(view, parameter)}(self.raw.component, &mut carrier) }};"]
             if type_.kind == "bool":
                 lines.append("        let value = carrier != 0;")
@@ -210,7 +218,7 @@ def _call_with_result(function: str, args: List[str], returns: Optional[TypeInfo
         return [f"        let mut buffer = [0u8; {returns.rust_string_capacity('port return')}];", "        let mut length: FwSizeType = 0;",
                 f"        unsafe {{ {function}({', '.join(args + ['buffer.as_mut_ptr()', 'buffer.len() as FwSizeType', '&mut length'])}) }};",
                 "        String::from_utf8_lossy(&buffer[..length as usize]).into_owned()"]
-    lines = [f"        let mut result: {returns.ffi} = 0;",
+    lines = [f"        let mut result: {returns.ffi} = {zero_literal(returns)};",
              f"        unsafe {{ {function}({', '.join(args + ['&mut result'])}) }};"]
     if returns.kind == "bool":
         lines.append("        result != 0")
@@ -226,6 +234,7 @@ def _ffi_block(view: ComponentView) -> List[str]:
     for port in view.output_ports:
         params = ["component: *mut c_void", "port_num: FwIndexType"] + ffi_params_rust(port.params) + _helper_result_params(port.returns)
         lines.append(f"        pub fn {names.out(view, port)}({', '.join(params)});")
+        lines.append(f"        pub fn {names.is_connected(view, port)}(component: *mut c_void, port_num: FwIndexType) -> u8;")
     for port in view.internal_ports:
         lines.append(f"        pub fn {names.internal_invoke(view, port)}({', '.join(['component: *mut c_void'] + ffi_params_rust(port.params))});")
     for event in view.events:

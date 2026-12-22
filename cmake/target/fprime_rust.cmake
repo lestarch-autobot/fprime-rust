@@ -4,11 +4,14 @@
 # Runs the fprime_rust autocoder on every module, strips `.rs` files from the compiled sources and records them
 # (`FPRIME_RUST_SOURCES`). For each executable (deployment or unit test) it collects the Rust components of the
 # full dependency list, emits ONE Cargo workspace (`fprime-rust-ac crate`), builds it with cargo and links the
-# single resulting static archive `libfprime_rust_<Executable>.a` (REQ-FprimeRust-018/-019/-020/-039).
+# single resulting static archive `libfprime_rust_<Executable>.a` (REQ-FprimeRust-018/-019/-020/-039). F Prime's
+# own Rust crate, `fprime_spacewasm` of `Svc/WasmSequencer`, becomes a member of that workspace when the executable
+# links the sequencer (REQ-FprimeRust-041), and every link is verified to hold one Rust std (REQ-FprimeRust-042).
 ####
 include_guard()
 include(autocoder/autocoder)
 include(utilities)
+include(FprimeRustVerifyLink)
 
 function(fprime_rust_add_global_target TARGET)
 endfunction(fprime_rust_add_global_target)
@@ -48,6 +51,7 @@ function(fprime_rust_link_archive EXECUTABLE FULL_DEPENDENCIES)
     endif()
     set(COMPONENT_SPECS)
     set(COMPONENT_MODULES)
+    set(EXTRA_RUST_SOURCES)
     foreach(DEPENDENCY IN LISTS FULL_DEPENDENCIES EXECUTABLE)
         if (NOT TARGET "${DEPENDENCY}")
             continue()
@@ -56,17 +60,44 @@ function(fprime_rust_link_archive EXECUTABLE FULL_DEPENDENCIES)
         if (SPECS)
             list(APPEND COMPONENT_SPECS ${SPECS})
             list(APPEND COMPONENT_MODULES "${DEPENDENCY}")
+            # Further `.rs` files of the module (`mod helper;`), listed in its SOURCES
+            get_target_property(MODULE_RUST_SOURCES "${DEPENDENCY}" FPRIME_RUST_SOURCES)
+            if (MODULE_RUST_SOURCES)
+                list(APPEND EXTRA_RUST_SOURCES ${MODULE_RUST_SOURCES})
+            endif()
         endif()
     endforeach()
     if (NOT COMPONENT_SPECS)
         return()  # no Rust component: no workspace, no cargo, no archive (REQ-FprimeRust-039)
     endif()
+    if (NOT FPRIME_RUST_CARGO_USABLE)
+        message(FATAL_ERROR "[fprime_rust] cargo not found, and ${EXECUTABLE} has Rust components: set FPRIME_RUST_CARGO to the cargo executable (got '${FPRIME_RUST_CARGO}')")
+    endif()
     list(REMOVE_DUPLICATES COMPONENT_SPECS)
     list(SORT COMPONENT_SPECS)
     find_program(FPRIME_RUST_AC NAMES fprime-rust-ac REQUIRED)
+    set(SPACEWASM_ARGUMENTS)
+    set(SPACEWASM_CARGO)
+    set(SPACEWASM_ENVIRONMENT)
+    set(SPACEWASM_INPUTS)
+    if (TARGET fprime_spacewasm AND TARGET Svc_WasmSequencer)
+        fprime_rust_redirect_spacewasm()
+    endif()
+    if (TARGET fprime_spacewasm AND "Svc_WasmSequencer" IN_LIST FULL_DEPENDENCIES)
+        set_target_properties("${EXECUTABLE}" PROPERTIES FPRIME_RUST_SPACEWASM TRUE)
+        fprime_rust_absorb_spacewasm(SPACEWASM_CRATE SPACEWASM_CONFIG_DIR)
+        set(SPACEWASM_ARGUMENTS "--spacewasm" "${SPACEWASM_CRATE}")
+        set(SPACEWASM_CARGO "--cargo" "${FPRIME_RUST_CARGO}")
+        set(SPACEWASM_ENVIRONMENT "WASM_SEQ_CONFIG_DIR=${SPACEWASM_CONFIG_DIR}")
+        set(SPACEWASM_INPUTS "${SPACEWASM_CRATE}/src/lib.rs" "${SPACEWASM_CRATE}/build.rs"
+            "${SPACEWASM_CONFIG_DIR}/${FPRIME_RUST_SPACEWASM_CONFIG_HEADER}")
+        # The workspace manifests derive from these two at configure time
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${SPACEWASM_CRATE}/Cargo.toml" "${SPACEWASM_CRATE}/Cargo.lock")
+    endif()
     set(WORKSPACE_DIR "${CMAKE_CURRENT_BINARY_DIR}/fprime_rust/${EXECUTABLE}")
     set(COMPONENT_ARGUMENTS)
-    set(RUST_INPUTS)
+    set(RUST_INPUTS ${EXTRA_RUST_SOURCES})
     foreach(SPEC IN LISTS COMPONENT_SPECS)
         list(APPEND COMPONENT_ARGUMENTS "--component" "${SPEC}")
         string(REPLACE "=" ";" SPEC_PARTS "${SPEC}")
@@ -74,9 +105,10 @@ function(fprime_rust_link_archive EXECUTABLE FULL_DEPENDENCIES)
         list(GET SPEC_PARTS 2 USER_FILE)
         list(APPEND RUST_INPUTS "${BASE_FILE}" "${USER_FILE}")
     endforeach()
+    list(REMOVE_DUPLICATES RUST_INPUTS)
     execute_process(
         COMMAND "${FPRIME_RUST_AC}" "crate" "--output-directory" "${WORKSPACE_DIR}" "--target" "${EXECUTABLE}"
-            "--runtime" "${FPRIME_RUST_RUNTIME_DIR}" ${COMPONENT_ARGUMENTS}
+            "--runtime" "${FPRIME_RUST_RUNTIME_DIR}" ${COMPONENT_ARGUMENTS} ${SPACEWASM_ARGUMENTS} ${SPACEWASM_CARGO}
         COMMAND_ERROR_IS_FATAL ANY
     )
     if (FPRIME_RUST_PROFILE STREQUAL "dev")
@@ -88,10 +120,11 @@ function(fprime_rust_link_archive EXECUTABLE FULL_DEPENDENCIES)
     file(GLOB_RECURSE RUNTIME_SOURCES "${FPRIME_RUST_RUNTIME_DIR}/src/*.rs")
     add_custom_command(
         OUTPUT "${ARCHIVE}"
-        COMMAND "${CMAKE_COMMAND}" -E env CARGO_TERM_COLOR=never "${FPRIME_RUST_CARGO}" build
-            --profile "${FPRIME_RUST_PROFILE}" --target "${FPRIME_RUST_TARGET}"
+        COMMAND "${CMAKE_COMMAND}" -E env CARGO_TERM_COLOR=never ${SPACEWASM_ENVIRONMENT} "${FPRIME_RUST_CARGO}" build
+            --locked --offline --profile "${FPRIME_RUST_PROFILE}" --target "${FPRIME_RUST_TARGET}"
             --target-dir "${WORKSPACE_DIR}/target" --manifest-path "${WORKSPACE_DIR}/Cargo.toml"
         DEPENDS ${RUST_INPUTS} ${RUNTIME_SOURCES} "${FPRIME_RUST_RUNTIME_DIR}/Cargo.toml" "${WORKSPACE_DIR}/Cargo.toml"
+            "${WORKSPACE_DIR}/Cargo.lock" ${SPACEWASM_INPUTS}
         WORKING_DIRECTORY "${WORKSPACE_DIR}"
         COMMENT "[fprime_rust] cargo build of ${EXECUTABLE} Rust components"
         VERBATIM
@@ -99,9 +132,76 @@ function(fprime_rust_link_archive EXECUTABLE FULL_DEPENDENCIES)
     add_custom_target("${EXECUTABLE}_fprime_rust" DEPENDS "${ARCHIVE}")
     add_dependencies("${EXECUTABLE}_fprime_rust" ${COMPONENT_MODULES})
     add_dependencies("${EXECUTABLE}" "${EXECUTABLE}_fprime_rust")
-    # The archive is linked through each Rust module's INTERFACE link (autocoder/fprime_rust) so it follows the
-    # shim objects defining the helpers it references; the runtime and Rust std's system libraries follow
     set_property(TARGET "${EXECUTABLE}" PROPERTY FPRIME_RUST_ARCHIVE "${ARCHIVE}")
-    target_link_libraries("${EXECUTABLE}" PRIVATE FprimeRust ${FPRIME_RUST_SYSTEM_LIBRARIES})
+    # The archive is one LTO object that references the shims of every component it holds, instantiated or not, and
+    # the shims reference it back. Loading it first, as a group with its shims, makes the link independent of the
+    # order in which CMake places the component modules; everything the shims need follows on the link line.
+    set(ARCHIVE_GROUP "${ARCHIVE}")
+    foreach(COMPONENT_MODULE IN LISTS COMPONENT_MODULES)
+        list(APPEND ARCHIVE_GROUP "$<TARGET_FILE:${COMPONENT_MODULE}>")
+    endforeach()
+    list(APPEND ARCHIVE_GROUP "$<TARGET_FILE:FprimeRust>")
+    if (APPLE)
+        target_link_options("${EXECUTABLE}" PRIVATE "LINKER:-u,_fprime_rust_runtime_marker")
+    else()
+        target_link_options("${EXECUTABLE}" PRIVATE "LINKER:-u,fprime_rust_runtime_marker")
+        set(ARCHIVE_GROUP "-Wl,--start-group" ${ARCHIVE_GROUP} "-Wl,--end-group")
+    endif()
+    set_property(TARGET "${EXECUTABLE}" APPEND PROPERTY LINK_DEPENDS "${ARCHIVE}")
+    target_link_libraries("${EXECUTABLE}" PRIVATE ${ARCHIVE_GROUP} FprimeRust ${FPRIME_RUST_SYSTEM_LIBRARIES})
+    fprime_rust_verify_link("${EXECUTABLE}" "${ARCHIVE}" ${SPACEWASM_ARGUMENTS})
     message(STATUS "[fprime_rust] ${EXECUTABLE} links ${ARCHIVE}")
 endfunction(fprime_rust_link_archive)
+
+####
+# fprime_rust_redirect_spacewasm: make executables with a Rust archive take the spacewasm C API from it
+#
+# F Prime builds `Svc/WasmSequencer/fprime_spacewasm` as a second Rust staticlib and links it through
+# `Svc_WasmSequencer`. Expressions evaluated for the linked target replace that link item:
+#
+# - an executable with a Rust archive of its own takes nothing from here; when it reaches the sequencer other than
+#   through DEPENDS its archive has no spacewasm either, and generation fails on a target name that states the remedy
+# - every other linked target (executable, shared library, module) keeps F Prime's archive
+# - a static library does not link, so it must not cause F Prime's archive to be built
+####
+function(fprime_rust_redirect_spacewasm)
+    get_property(REDIRECTED TARGET Svc_WasmSequencer PROPERTY FPRIME_RUST_SPACEWASM_REDIRECTED)
+    if (REDIRECTED)
+        return()
+    endif()
+    set(IS_UNIFIED "$<BOOL:$<TARGET_PROPERTY:FPRIME_RUST_ARCHIVE>>")
+    set(HAS_SPACEWASM "$<BOOL:$<TARGET_PROPERTY:FPRIME_RUST_SPACEWASM>>")
+    set(IS_ARCHIVE "$<OR:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,STATIC_LIBRARY>,$<STREQUAL:$<TARGET_PROPERTY:TYPE>,OBJECT_LIBRARY>>")
+    set(REPLACEMENT
+        "$<$<NOT:$<OR:${IS_UNIFIED},${IS_ARCHIVE}>>:fprime_spacewasm>"
+        "$<$<AND:${IS_UNIFIED},$<NOT:${HAS_SPACEWASM}>>:FprimeRust::add_Svc_WasmSequencer_to_DEPENDS_of_this_executable>")
+    foreach(PROPERTY IN ITEMS INTERFACE_LINK_LIBRARIES LINK_LIBRARIES)
+        get_target_property(LINKED Svc_WasmSequencer "${PROPERTY}")
+        list(FIND LINKED fprime_spacewasm SPACEWASM_INDEX)
+        if (SPACEWASM_INDEX EQUAL -1)
+            message(FATAL_ERROR "[fprime_rust] Svc_WasmSequencer no longer links fprime_spacewasm: this fprime-rust does not support this F Prime version")
+        endif()
+        list(REMOVE_ITEM LINKED fprime_spacewasm)
+        set_target_properties(Svc_WasmSequencer PROPERTIES "${PROPERTY}" "${LINKED};${REPLACEMENT}")
+    endforeach()
+    set_target_properties(Svc_WasmSequencer PROPERTIES FPRIME_RUST_SPACEWASM_REDIRECTED TRUE)
+endfunction(fprime_rust_redirect_spacewasm)
+
+####
+# fprime_rust_absorb_spacewasm: locate what an executable's Rust archive needs to hold F Prime's fprime_spacewasm
+#
+# - CRATE_VAR: set in the caller to the fprime_spacewasm crate directory
+# - CONFIG_DIR_VAR: set in the caller to the directory of the WasmSequencer configuration header the build uses
+####
+function(fprime_rust_absorb_spacewasm CRATE_VAR CONFIG_DIR_VAR)
+    get_target_property(SEQUENCER_DIR Svc_WasmSequencer SOURCE_DIR)
+    get_property(CONFIG_FILES GLOBAL PROPERTY FPRIME_CONFIG_DESTINATIONS)
+    list(FILTER CONFIG_FILES INCLUDE REGEX "/${FPRIME_RUST_SPACEWASM_CONFIG_HEADER}$")
+    if (NOT EXISTS "${SEQUENCER_DIR}/fprime_spacewasm/Cargo.toml" OR NOT CONFIG_FILES)
+        message(FATAL_ERROR "[fprime_rust] cannot find the fprime_spacewasm crate or ${FPRIME_RUST_SPACEWASM_CONFIG_HEADER} of Svc/WasmSequencer")
+    endif()
+    list(GET CONFIG_FILES 0 CONFIG_FILE)
+    get_filename_component(CONFIG_DIR "${CONFIG_FILE}" DIRECTORY)
+    set("${CRATE_VAR}" "${SEQUENCER_DIR}/fprime_spacewasm" PARENT_SCOPE)
+    set("${CONFIG_DIR_VAR}" "${CONFIG_DIR}" PARENT_SCOPE)
+endfunction(fprime_rust_absorb_spacewasm)

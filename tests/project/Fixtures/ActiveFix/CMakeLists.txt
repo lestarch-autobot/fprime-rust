@@ -1,8 +1,6 @@
 register_fprime_module(
     AUTOCODER_INPUTS
         "${CMAKE_CURRENT_LIST_DIR}/ActiveFix.fpp"
-    SOURCES
-        "${CMAKE_CURRENT_LIST_DIR}/ActiveFix.rs"
     DEPENDS
         Fixtures_Ports
 )

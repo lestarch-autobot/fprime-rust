@@ -384,6 +384,9 @@ class ModelView:
         resolved = {}
         for name in self.PLATFORM_TYPES:
             symbol = self.model.lookup(name)
+            if symbol is None:
+                raise UnsupportedElement(name, "not in the module's FPP closure: a Rust component needs at least one "
+                                               "command, event, telemetry or time port, which bring the platform types in")
             type_ = self.analysis.type_map[symbol.node_id]
             resolved[name] = INTEGER_RUST[type_.underlying_type.value.name]
         return resolved

@@ -262,6 +262,13 @@ pub fn enum_from_repr<T, R: std::fmt::Debug + Copy>(value: R, decode: fn(R) -> O
     }
 }
 
+/// C entry of [`install_panic_hook`]. The C++ runtime calls it during static initialization, so a panic in any Rust
+/// code of the executable reaches the F Prime assertion hook, also before a Rust component is constructed.
+#[no_mangle]
+pub extern "C" fn fprime_rust_install_panic_hook() {
+    install_panic_hook();
+}
+
 /// Runtime marker: exactly one Rust runtime per executable (REQ-FprimeRust-020). Every generated shim calls it,
 /// which keeps the runtime objects in the link; a second runtime would duplicate the symbol.
 #[no_mangle]

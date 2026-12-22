@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FIXTURES
+from conftest import FIXTURES, write_cache
 from fprime_rust.autocode.__main__ import main
 from test_autocode import module_with
 
@@ -97,3 +97,14 @@ def test_runtime_enum_defaults_use_runtime_variant_names(tmp_path: Path):
     template = (tmp_path / "out" / "Pq.template.rs").read_text()
     assert "ParamValid::Uninit" in template
     assert "ParamValid::UNINIT" not in template
+
+
+def test_component_without_any_fprime_service_is_rejected_with_a_reason(tmp_path: Path, capsys):
+    """Its closure does not hold the platform types the generated code uses"""
+    unit = tmp_path / "Bare.fpp"
+    unit.write_text("module Fx {\n  @ fprime-rust\n  passive component Bare { sync input port p: Poke }\n}\n", encoding="utf-8")
+    port = tmp_path / "Poke.fpp"
+    port.write_text("module Fx { port Poke }\n", encoding="utf-8")
+    write_cache(tmp_path, [port])
+    assert main(cli(tmp_path, unit)) == 1
+    assert "FwIndexType: not in the module's FPP closure" in capsys.readouterr().err
