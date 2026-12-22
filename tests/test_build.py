@@ -1,4 +1,4 @@
-"""UT-BUILD-1..4 over a configured F Prime build of tests/project (set FPRIME_RUST_FIXTURE_BUILD to the build cache)
+"""UT-BUILD-1..5 over a configured F Prime build of tests/project (set FPRIME_RUST_FIXTURE_BUILD to the build cache)
 
 The fixture build itself takes minutes: `cd tests/project && fprime-util generate --ut && fprime-util check`, then
 `FPRIME_RUST_FIXTURE_BUILD=tests/project/build-fprime-automatic-native-ut pytest tests/test_build.py`.
@@ -90,3 +90,12 @@ def test_ut_build_4_sequencer_and_components_share_the_archive():
     link = next(line for line in ninja.splitlines()
                 if "LINK_LIBRARIES" in line and "fprime_rust_Fixtures_UnifiedFix_ut_exe.a" in line)
     assert "libSvc_WasmSequencer.a" in link and "libfprime_spacewasm.a" not in link
+
+
+@needs_build
+def test_ut_build_5_every_rust_source_of_a_module_rebuilds_the_archive():
+    """`unconnected.rs` is included by `PassiveFix.rs` with `mod`; cargo is rerun when it changes"""
+    ninja = (Path(BUILD) / "build.ninja").read_text()
+    builds = [line for line in ninja.splitlines()
+              if line.startswith("build ") and "libfprime_rust_Fixtures_PassiveFix_ut_exe.a" in line.split(":")[0]]
+    assert len(builds) == 1 and "PassiveFix/unconnected.rs" in builds[0] and "PassiveFix/PassiveFix.rs" in builds[0]

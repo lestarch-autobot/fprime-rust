@@ -57,6 +57,7 @@ def test_ut_link_2_two_staticlibs_fail_naming_both_problems(tmp_path: Path, caps
     errors = capsys.readouterr().err
     assert "the link took them from" in errors and str(two) in errors
     assert "is defined 2 times" in errors
+    assert "2 copies of the Rust core library" in errors
 
 
 @pytest.mark.parametrize("line", [
@@ -95,3 +96,20 @@ def test_ut_link_5_two_toolchains_are_reported():
     commits = [b"/rustc/" + digit * 40 + b"/library/core/src/x.rs" for digit in (b"a", b"b")]
     assert verify.check_image(commits[0] * 2) == []
     assert "std of 2 Rust toolchains" in verify.check_image(b"".join(commits))[0]
+
+
+MARKER_SYMBOL = "0000000000001000 T fprime_rust_runtime_marker\n"
+
+
+@pytest.mark.parametrize("panic_fmt", [
+    "_RNvNtCs8uuN1nrGffB_4core9panicking9panic_fmt",   # v0
+    "_ZN4core9panicking9panic_fmt17h0123456789abcdefE",  # legacy, as the std of older toolchains is mangled
+])
+def test_ut_link_6_core_is_counted_in_either_mangling(panic_fmt: str):
+    one = MARKER_SYMBOL + f"0000000000002000 t {panic_fmt}\n"
+    assert verify.check_symbols(verify.defined_symbols(one)) == []
+    two = one + f"0000000000003000 t {panic_fmt}\n"
+    assert verify.check_symbols(verify.defined_symbols(two)) == [
+        "2 copies of the Rust core library are linked (core::panicking::panic_fmt definitions)"]
+    assert verify.check_symbols(verify.defined_symbols(MARKER_SYMBOL)) == [
+        "0 copies of the Rust core library are linked (core::panicking::panic_fmt definitions)"]

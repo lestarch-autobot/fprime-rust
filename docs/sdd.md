@@ -185,7 +185,7 @@ flowchart LR
 |---|---|---|
 | Standard library | `no_std`: a private `core` in F Prime's archive | The one `std` of the archive. `no_std` crates link into it unchanged: they use its `core` |
 | Panic strategy | `panic = "abort"` | `panic = "abort"` for the whole workspace; no unwinding crosses the C ABI |
-| Panic handler | `#[panic_handler]` in `spacewasm_c_api` calls C++ `spacewasm_panic`, which logs and calls `FW_ASSERT(false)` | `std` owns the only `#[panic_handler]`. Its hook, installed by the first Rust component constructed, logs through `Fw::Logger` and raises `FW_ASSERT` with the Rust file and line, for components and interpreter alike |
+| Panic handler | `#[panic_handler]` in `spacewasm_c_api` calls C++ `spacewasm_panic`, which logs and calls `FW_ASSERT(false)` | `std` owns the only `#[panic_handler]`. Its hook, installed before `main`, logs through `Fw::Logger` and raises `FW_ASSERT` with the Rust file and line, for components and interpreter alike |
 | Allocator | None: interpreter pages come from the `Fw::MemAllocator` given to `WasmSequencer::configure` | Unchanged. `std`'s system allocator serves component code only |
 | `spacewasm` version | `=` pins and `Cargo.lock` of `fprime_spacewasm` | The same lock entries, copied into the workspace's `Cargo.lock`; cargo runs with `--locked` |
 
@@ -201,16 +201,16 @@ F Prime no longer links that target or renames its crate, configuration fails wi
 
 Rust version: F Prime's crate requires 1.87 or newer, and so does an executable that links both.
 
-A panic before any Rust component has been constructed, or in an executable that links Rust components without
-constructing one, takes `std`'s default hook: the message goes to standard error and the process aborts without passing
-through `FW_ASSERT`.
+The hook is installed during static initialization by the C++ runtime (`FprimeRust.cpp`), so a panic in the interpreter
+reaches `FW_ASSERT` also when no Rust component has been constructed. A panic in a static initializer that runs before
+that one would take `std`'s default hook: message on standard error, then abort.
 
 After each link, `fprime-rust-ac verify` checks the result and fails the build if it does not hold (REQ-042):
 
 | Evidence | Check |
 |---|---|
 | Linker map | Rust objects (`*.rcgu.o`) came from the executable's own archive and no other |
-| Symbols (`nm`) | One runtime marker; no Rust runtime symbol defined twice; one instance each of `core`, `alloc`, `std`, `spacewasm` and `spacewasm_c_api` |
+| Symbols (`nm`) | One runtime marker; exactly one `core::panicking::panic_fmt`, in v0 or legacy mangling; no Rust runtime symbol defined twice; where the toolchain mangles v0, one instance each of `core`, `alloc`, `std`, `spacewasm` and `spacewasm_c_api` |
 | Executable image | Panic locations name one rustc commit, and only the `spacewasm` versions F Prime locks |
 | `Cargo.lock` | `spacewasm` and `spacewasm_c_api` at F Prime's versions |
 
@@ -256,6 +256,7 @@ register_fprime_module(AUTOCODER_INPUTS "${CMAKE_CURRENT_LIST_DIR}/Comp.fpp")  #
 ```
 A Rust implementation that does not exist yet is seeded from the template during configuration. Leave it out of `SOURCES`:
 F Prime rejects a listed file that does not exist before any autocoder runs. The `.rs` next to the `.fpp` is always found.
+Further `.rs` files the implementation includes with `mod` go in `SOURCES`, so that editing them rebuilds the archive.
 
 Constants: `FPRIME_RUST_CARGO` (cargo path, default from PATH; configure fails naming it when absent,
 REQ-035), `FPRIME_RUST_PROFILE` (default `release`), `FPRIME_RUST_TARGET` (default: the
@@ -386,11 +387,13 @@ Run through the GDS from the reference deployment, [`fprime-rust-reference/test/
 | UT-BUILD-2 | fixture deployment with no annotated component builds; cargo is not invoked (no `fprime_rust/` directory); with `FPRIME_RUST_CARGO` pointing at a missing file configure fails naming it; a user `.rs` with a type error fails the build with the rustc diagnostic | REQ-FprimeRust-039, REQ-FprimeRust-035, REQ-FprimeRust-036 |
 | UT-BUILD-3 | a project whose component has no `.rs`: `fprime-util generate` seeds it from the template; an edited `.rs` survives the next generate | REQ-FprimeRust-007, REQ-FprimeRust-021 |
 | UT-BUILD-4 | the link line of an executable with Rust components and `Svc.WasmSequencer` holds its own Rust archive and not `libfprime_spacewasm.a` | REQ-FprimeRust-041 |
+| UT-BUILD-5 | a second `.rs` of a module, listed in `SOURCES`, is an input of the cargo build of the archive | REQ-FprimeRust-022 |
 | UT-UNIFIED-1 | one executable constructs a Rust component and calls F Prime's `fprime_spacewasm`; a second Rust component is linked but never instantiated | REQ-FprimeRust-018, REQ-FprimeRust-041 |
-| UT-UNIFIED-2 | a panic inside `fprime_spacewasm` reaches the F Prime assertion hook with its Rust file and line (death test) | REQ-FprimeRust-024, REQ-FprimeRust-041 |
+| UT-UNIFIED-2 | with no Rust component constructed, a panic inside `fprime_spacewasm` reaches the F Prime assertion hook with its Rust file and line (death test) | REQ-FprimeRust-024, REQ-FprimeRust-041 |
 | UT-LINK-1 | `verify` passes a real link of one Rust static archive | REQ-FprimeRust-042 |
 | UT-LINK-2 | `verify` fails a real link of two Rust static archives, naming the second archive and the runtime symbols defined twice | REQ-FprimeRust-042 |
 | UT-LINK-3 | Rust objects are recognized in the map formats of GNU ld, lld and Apple ld | REQ-FprimeRust-042 |
 | UT-LINK-4 | a `spacewasm` version differing from F Prime's lock, in the workspace lock or in the executable, is reported | REQ-FprimeRust-042 |
 | UT-LINK-5 | standard libraries of two Rust toolchains in one executable are reported | REQ-FprimeRust-042 |
+| UT-LINK-6 | one, two and no copies of `core` are told apart in v0 and in legacy mangling | REQ-FprimeRust-042 |
 | UT-INSP-1 | inspection: `pip download fprime-fpp-python==4.0.1 --only-binary :all:` succeeds for at least the three stated platform tags (DEVELOPMENT ruling 2) | REQ-FprimeRust-040 |

@@ -47,6 +47,17 @@ void assignString(Fw::StringBase& destination, const CHAR* bytes, FwSizeType len
 
 }  // namespace FprimeRust
 
+namespace {
+
+//! Installs the panic hook before main: Rust code that is not a component (F Prime's fprime_spacewasm) may panic
+//! before, or without, any Rust component being constructed
+struct PanicHookInstaller {
+    PanicHookInstaller() { fprime_rust_install_panic_hook(); }
+};
+const PanicHookInstaller panicHookInstaller;
+
+}  // namespace
+
 extern "C" {
 
 void fprime_rust_assert(const CHAR* file, FwSizeType fileLength, U32 line, const CHAR* msg, FwSizeType msgLength) {

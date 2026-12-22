@@ -35,6 +35,8 @@ SPACEWASM_CRATES = ("spacewasm", "spacewasm_c_api")
 RUNTIME_SYMBOLS = ("rust_eh_personality", "rust_panic", "__rust_alloc", "__rust_dealloc", "__rust_realloc",
                    "__rust_alloc_zeroed", "__rdl_alloc", "__rust_start_panic", "rust_begin_unwind")
 MARKER = "fprime_rust_runtime_marker"
+#: `core::panicking::panic_fmt`, which every copy of `core` defines once, in v0 (rustc >= 1.90 std) or legacy mangling
+PANIC_FMT = re.compile(r"_?(?:_RNvNtCs[0-9A-Za-z]+_4core9panicking9panic_fmt|_ZN4core9panicking9panic_fmt17h[0-9a-f]{16}E)")
 RUSTC_SOURCE = re.compile(rb"/rustc/([0-9a-f]{40})/library/")
 
 
@@ -80,6 +82,9 @@ def check_symbols(symbols: Counter) -> List[str]:
     markers = runtime_definitions(definitions, MARKER)
     if markers != 1:
         problems.append(f"{MARKER} is defined {markers} times (0: runtime missing or executable stripped)")
+    cores = sum(1 for symbol in definitions if PANIC_FMT.fullmatch(symbol))
+    if cores != 1:
+        problems.append(f"{cores} copies of the Rust core library are linked (core::panicking::panic_fmt definitions)")
     problems += [f"Rust runtime symbol {name} is defined {count} times" for name in RUNTIME_SYMBOLS
                  for count in [runtime_definitions(definitions, name)] if count > 1]
     problems += [f"{len(copies)} copies of crate {crate} are linked" for crate in STD_CRATES + SPACEWASM_CRATES

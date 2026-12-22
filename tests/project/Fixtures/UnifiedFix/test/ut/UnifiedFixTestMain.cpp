@@ -16,9 +16,8 @@ TEST(Unified, UT_UNIFIED_1_componentAndSpacewasmRunInOneExecutable) {
 }
 
 TEST(UnifiedDeath, UT_UNIFIED_2_spacewasmPanicReachesFprimeAssert) {
-    // Allocating interpreter memory without a registered sequencer panics inside fprime_spacewasm: the panic takes the
-    // same path as a component's, naming its Rust source location
-    Fix::PassiveFix component("component");
+    // Allocating interpreter memory without a registered sequencer panics inside fprime_spacewasm. No Rust component
+    // exists in this test: the panic still takes the path of a component's, naming its Rust source location
     spacewasm_host_t host = {};
     ASSERT_DEATH(static_cast<void>(spacewasm_host_new(1, &host)), "fprime_spacewasm/src/lib\\.rs:[0-9]+");
 }

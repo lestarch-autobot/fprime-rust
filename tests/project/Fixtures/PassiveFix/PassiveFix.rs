@@ -1,5 +1,7 @@
 //! `Fix.PassiveFix`: shim fixture (see PassiveFix.fpp); counters and the trace are exported to the GTest tester
 use crate::passivefix_base::*;
+
+mod unconnected;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -85,7 +87,7 @@ impl Component for PassiveFix {
         if ctx.isConnected_scaleOut_OutputPort(0) {
             ctx.scaleOut_out(0, x) * gain
         } else {
-            -1.0
+            unconnected::SCALE
         }
     }
 

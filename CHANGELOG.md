@@ -34,6 +34,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - A component without a `.rs` could not be configured, so it was never seeded from the template.
 - Port returns and parameters of type `F32` and `F64` generated Rust that did not compile.
+- Editing a `.rs` listed in `SOURCES` other than `<Comp>.rs` did not rebuild the Rust archive.
+- The panic hook is installed before `main`, not by the first Rust component constructed.
 
 ### Changed
 
