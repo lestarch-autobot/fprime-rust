@@ -195,17 +195,23 @@ panic-handler feature. `spacewasm_c_api` needs a manifest too, because as publis
 its `rlib`, and rustc refuses that for a `no_std` crate without a panic handler.
 
 The registry crates (`spacewasm_c_api`, `spacewasm`, `libm`) are unpacked into the workspace's `vendor/` directory by
-`cargo vendor --locked` on F Prime's crate, which verifies them against the checksums F Prime locks. This happens once per
-workspace, at configure time, from cargo's cache when it holds the crates and from crates.io otherwise. It is repeated only
-when F Prime's `Cargo.lock` changes. After that the workspace is self-contained: cargo runs with `--offline`, and neither a
-reconfigure nor a build reads the network or `~/.cargo/registry`. On a machine without network access, run
-`cargo fetch --locked --manifest-path lib/fprime/Svc/WasmSequencer/fprime_spacewasm/Cargo.toml` with cargo's home on a
-connected one, and copy the home over; the configure error names this command.
+`cargo vendor --locked` on F Prime's crate, which verifies them against the checksums F Prime locks. This happens once
+per workspace, at configure time, from cargo's cache when it holds the crates and from crates.io otherwise. It is
+repeated only when F Prime's `Cargo.lock` changes. `spacewasm_c_api` is built as a workspace member, which cargo does
+not verify, so every configure compares its checksum with the one F Prime locks and its files with the hashes cargo
+recorded. After that the workspace is self-contained: cargo runs with `--offline`, and neither a reconfigure nor a build
+reads the network or `~/.cargo/registry`. On a machine without network access, run `cargo fetch --locked --manifest-path
+lib/fprime/Svc/WasmSequencer/fprime_spacewasm/Cargo.toml` with cargo's home on a connected one, and copy the home over;
+the configure error names this command.
 
 F Prime itself is not modified. `target/fprime_rust.cmake` replaces the `fprime_spacewasm` link item of `Svc_WasmSequencer`
 with an expression that drops F Prime's archive only for executables that have a Rust archive of their own. Every other
 linked target keeps it: executables without Rust components, shared libraries and modules. If a future F Prime no longer
 links that target or renames its crate, configuration fails with a message naming what was expected.
+
+Limit: such a shared library or module brings a Rust standard library of its own. An executable with a Rust archive that
+links or loads one holds two in one process, each with its own panic handling. The check after the link examines the
+executable only and does not report this. Link the sequencer into the executable instead.
 
 An executable's Rust archive holds spacewasm when `Svc_WasmSequencer` is among the executable's F Prime dependencies. An
 executable with Rust components that reaches the sequencer only by a plain `target_link_libraries` has no interpreter in
@@ -217,7 +223,7 @@ project, unified archive included, on 1.87.0 and on the version the reference de
 
 Cargo profile: as F Prime does for its own archive, `CMAKE_BUILD_TYPE` `Debug` (unit-test builds) selects `dev`, with
 overflow checks and debug assertions, and any other build type selects `release`. An overflow in a unit test therefore
-panics into `FW_ASSERT`. `FPRIME_RUST_PROFILE` overrides the choice.
+panics into `FW_ASSERT`. The choice follows `CMAKE_BUILD_TYPE` at every configure unless `FPRIME_RUST_PROFILE` is set.
 
 The route of an interpreter panic differs from F Prime's own build, and both end in an F Prime assertion:
 
@@ -401,7 +407,7 @@ Run through the GDS from the reference deployment, [`fprime-rust-reference/test/
 | UT-AC-9 | cookiecutter renders `.fpp`, `.rs`, `CMakeLists.txt`, `docs/sdd.md` for each `component_kind` | REQ-FprimeRust-027 |
 | UT-AC-10 | `crate --spacewasm` adds `fprime_spacewasm` and `spacewasm_c_api` as `rlib`s without the panic handler; the lock keeps F Prime's versions and checksums; a foreign crate is rejected | REQ-FprimeRust-041 |
 | UT-AC-11 | each output port gets `isConnected_<port>_OutputPort` in `Context` and in the shim | REQ-FprimeRust-043 |
-| UT-AC-12 | the registry crates F Prime locks are unpacked into the workspace once per lock file, from cargo's cache when possible; a failure names the `cargo fetch` command; the workspace's registry source is that directory | REQ-FprimeRust-041 |
+| UT-AC-12 | the registry crates F Prime locks are unpacked into the workspace once per lock file, from cargo's cache when possible; a failure names the `cargo fetch` command; an unpacked `spacewasm_c_api` with another checksum or edited files is refused; the workspace's registry source is that directory | REQ-FprimeRust-041 |
 | UT-RT-1 | `CmdResponse`/`ParamValid`/`MsgDispatchStatus` round-trip their F Prime integer codes | REQ-FprimeRust-012, REQ-FprimeRust-015 |
 | UT-RT-2 | `Context` is neither `Send` nor `Sync` (`static_assertions::assert_not_impl_any!`) | REQ-FprimeRust-023 |
 | UT-RT-3 | a panic in a handler reaches the registered F Prime assert hook with the Rust `file:line` after its message is logged, then the process aborts (death test) | REQ-FprimeRust-024 |
@@ -424,6 +430,7 @@ Run through the GDS from the reference deployment, [`fprime-rust-reference/test/
 | UT-BUILD-5 | a second `.rs` of a module, listed in `SOURCES`, is an input of the cargo build of the archive | REQ-FprimeRust-022 |
 | UT-BUILD-6 | a shared library linking `Svc_WasmSequencer`, in a project with unified executables, holds F Prime's spacewasm | REQ-FprimeRust-041 |
 | UT-BUILD-7 | an executable with Rust components that reaches `Svc_WasmSequencer` outside `DEPENDS` fails at generation naming the remedy | REQ-FprimeRust-041 |
+| UT-BUILD-8 | changing `CMAKE_BUILD_TYPE` in an existing build cache changes the cargo profile; `FPRIME_RUST_PROFILE` overrides it | REQ-FprimeRust-020 |
 | UT-UNIFIED-1 | one executable constructs a Rust component and calls F Prime's `fprime_spacewasm`; a second Rust component is linked but never instantiated | REQ-FprimeRust-018, REQ-FprimeRust-041 |
 | UT-UNIFIED-2 | with no Rust component constructed, a panic inside `fprime_spacewasm` reaches the F Prime assertion hook with its Rust file and line (death test) | REQ-FprimeRust-024, REQ-FprimeRust-041 |
 | UT-LINK-1 | `verify` passes a real link of one Rust static archive | REQ-FprimeRust-042 |

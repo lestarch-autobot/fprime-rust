@@ -29,6 +29,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   every linked component being instantiated.
 - `FPRIME_RUST_TARGET` defaults to the toolchain file's `RUST_TARGET_TRIPLE`, as F Prime's `Svc/WasmSequencer` does.
 - `FPRIME_RUST_PROFILE` defaults to `dev` for `CMAKE_BUILD_TYPE` `Debug`, with overflow checks, and to `release` otherwise.
+- The unpacked `spacewasm_c_api` is compared with the checksum F Prime locks at every configure.
 - A missing cargo fails the configuration only when an executable has Rust components.
 - Bindings are regenerated when the autocoder changes.
 - `SOURCES` no longer needs to name the component's `.rs`.

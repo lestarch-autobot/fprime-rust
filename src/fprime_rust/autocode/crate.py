@@ -13,6 +13,8 @@ sources, build scripts and locked versions as F Prime's own build, but no ``stat
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -75,7 +77,7 @@ class SpacewasmSource:
 
     #: F Prime's ``Svc/WasmSequencer/fprime_spacewasm``
     crate: Path
-    #: ``spacewasm_c_api`` as cargo unpacked it for that crate's ``Cargo.lock`` (checksum verified by cargo)
+    #: ``spacewasm_c_api`` as cargo unpacked it for that crate's ``Cargo.lock``
     c_api: Path
 
     @classmethod
@@ -83,9 +85,9 @@ class SpacewasmSource:
         """Unpack the registry crates ``crate`` locks into ``workspace``, unless they already are: from then on neither
         configuring nor building needs the network or cargo's registry cache"""
         directory, lock = workspace / VENDOR, crate / "Cargo.lock"
-        versions = [package["version"] for package in load_toml(lock).get("package", []) if package["name"] == SPACEWASM_C_API]
-        if len(versions) != 1:
-            raise CrateError(f"{lock}: expected one version of {SPACEWASM_C_API}, found {versions}")
+        locked = [package for package in load_toml(lock).get("package", []) if package["name"] == SPACEWASM_C_API]
+        if len(locked) != 1:
+            raise CrateError(f"{lock}: expected one version of {SPACEWASM_C_API}, found {[package['version'] for package in locked]}")
         stamp = directory / VENDORED_LOCK
         if not stamp.is_file() or stamp.read_bytes() != lock.read_bytes():
             unpacked = workspace / f"{VENDOR}.tmp"
@@ -93,7 +95,20 @@ class SpacewasmSource:
             shutil.copyfile(lock, unpacked / VENDORED_LOCK)
             shutil.rmtree(directory, ignore_errors=True)
             unpacked.rename(directory)
-        return cls(crate, directory / f"{SPACEWASM_C_API}-{versions[0]}")
+        c_api = directory / f"{SPACEWASM_C_API}-{locked[0]['version']}"
+        _check_vendored(c_api, locked[0].get("checksum"))
+        return cls(crate, c_api)
+
+
+def _check_vendored(crate: Path, checksum: Optional[str]) -> None:
+    """Hold an unpacked registry crate to the checksum F Prime locks and its files to the hashes cargo recorded. Cargo does
+    this for the crates it takes from the vendor directory, not for a workspace member such as ``spacewasm_c_api``"""
+    recorded = json.loads((crate / ".cargo-checksum.json").read_text(encoding="utf-8"))
+    changed = [name for name, digest in recorded["files"].items()
+               if not (crate / name).is_file() or hashlib.sha256((crate / name).read_bytes()).hexdigest() != digest]
+    if recorded.get("package") != checksum or changed:
+        raise CrateError(f"{crate} is not the crate F Prime locks (checksum {recorded.get('package')}, locked {checksum}; changed "
+                         f"files: {', '.join(changed) or 'none'}). Delete {crate.parent} and generate again")
 
 
 def _cargo_vendor(crate: Path, cargo: str, directory: Path) -> None:
