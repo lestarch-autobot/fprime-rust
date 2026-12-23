@@ -3,8 +3,8 @@
 #
 # Per-module autocoder: runs `fprime-rust-ac bindings` on the module's `.fpp` translation units. The model is
 # analyzed in-process from the module's `fpp-cache/stdout.txt` closure; no JSON model is involved. Returns the
-# C++ shim as a build source and the `.hpp`/`.rs` outputs as other generated files, and records the module's Rust
-# components (`FPRIME_RUST_COMPONENTS`, as `Ns.Comp=<base.rs>=<Comp.rs>`) for `target/fprime_rust`.
+# C++ shim as a build source and the `.hpp`/`.rs` outputs as other generated files. Emits the crate of each Rust component
+# of the module and registers it with F Prime.
 ####
 include_guard()
 include(utilities)
@@ -68,7 +68,21 @@ function(fprime_rust_setup_autocode MODULE_NAME AC_INPUT_FILES)
         )
         string(REPLACE "\n" ";" COMPONENT_SPECS "${COMPONENT_SPECS_RAW}")
         list(FILTER COMPONENT_SPECS EXCLUDE REGEX "^$")
-        append_list_property("${COMPONENT_SPECS}" TARGET "${MODULE_NAME}" PROPERTY FPRIME_RUST_COMPONENTS)
+        set(CRATES)
+        foreach (SPEC IN LISTS COMPONENT_SPECS)
+            string(REGEX REPLACE "=.*" "" CRATE "${SPEC}")
+            string(REPLACE "." "_" CRATE "${CRATE}")
+            string(TOLOWER "${CRATE}" CRATE)
+            set(CRATE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${CRATE}")
+            execute_process(
+                COMMAND "${FPRIME_RUST_AC}" "crate" "--output-directory" "${CRATE_DIRECTORY}"
+                    "--runtime" "${FPRIME_RUST_RUNTIME_DIR}" "--component" "${SPEC}"
+                COMMAND_ERROR_IS_FATAL ANY
+            )
+            # The crate calls the shim, and its base module is generated with the shim
+            register_fprime_rust_crate("${CRATE}" CRATE "${CRATE_DIRECTORY}" DEPENDS "${MODULE_NAME}" FprimeRust)
+            list(APPEND CRATES "${CRATE}")
+        endforeach()
         fprime_rust_get_model_files()
         # Editing or upgrading the autocoder regenerates the bindings
         file(GLOB AUTOCODER_SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/fprime_rust/autocode/*.py")
@@ -78,7 +92,7 @@ function(fprime_rust_setup_autocode MODULE_NAME AC_INPUT_FILES)
             COMMAND "${FPRIME_RUST_AC}" "bindings" ${COMMON_ARGUMENTS}
             COMMENT "[fprime_rust] Generating Rust bindings for ${MODULE_NAME}"
         )
-        set(AUTOCODER_DEPENDENCIES "FprimeRust" PARENT_SCOPE)
+        set(AUTOCODER_DEPENDENCIES "FprimeRust" ${CRATES} PARENT_SCOPE)
         set(AUTOCODER_GENERATED_BUILD_SOURCES ${GENERATED_CPP_FILES} PARENT_SCOPE)
         set(AUTOCODER_GENERATED_OTHER ${GENERATED_HPP_FILES} ${GENERATED_RS_FILES} PARENT_SCOPE)
     else()

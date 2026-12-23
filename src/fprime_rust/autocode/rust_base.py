@@ -289,7 +289,6 @@ def hook_params(params: str) -> str:
 def _entries_block(view: ComponentView) -> List[str]:
     lines: List[str] = []
     lines += _entry(names.lifecycle(view, "new"), [], [
-        "fprime_rust::install_panic_hook();",
         "Box::into_raw(Box::new(<Implementation as Component>::new())) as *mut c_void",
     ], " -> *mut c_void")
     lines += _entry(names.lifecycle(view, "drop"), ["fpr_impl: *mut c_void"], [

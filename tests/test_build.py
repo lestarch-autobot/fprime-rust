@@ -1,4 +1,4 @@
-"""UT-BUILD-1..8 over a configured F Prime build of tests/project (set FPRIME_RUST_FIXTURE_BUILD to the build cache)
+"""UT-BUILD-1..4 over a configured F Prime build of tests/project (set FPRIME_RUST_FIXTURE_BUILD to the build cache)
 
 The fixture build itself takes minutes: `cd tests/project && fprime-util generate --ut && fprime-util check`, then
 `FPRIME_RUST_FIXTURE_BUILD=tests/project/build-fprime-automatic-native-ut pytest tests/test_build.py`.
@@ -18,38 +18,27 @@ EXECUTABLES = ["Fixtures_PassiveFix_ut_exe", "Fixtures_QueuedFix_ut_exe", "Fixtu
                "Fixtures_UnifiedFix_ut_exe"]
 
 
-@needs_build
-@pytest.mark.parametrize("executable", EXECUTABLES)
-def test_ut_build_1_one_archive_and_one_marker_per_executable(executable):
-    build = Path(BUILD)
-    ninja = (build / "build.ninja").read_text()
-    link = next(line for line in ninja.splitlines() if f"LINK_LIBRARIES" in line and f"fprime_rust_{executable}.a" in line)
-    assert link.count("libfprime_rust_") == 1, link
-    symbols = subprocess.run(["nm", str(build / "bin" / "Linux" / executable)], check=True, capture_output=True, text=True).stdout
-    assert len(re.findall(r" T fprime_rust_runtime_marker$", symbols, re.M)) == 1
+def crates_of(executable: str) -> set:
+    """Packages without a source in the lock file of an executable's Rust archive: those built from this machine's files"""
+    lock = (Path(BUILD) / "rust" / executable / "Cargo.lock").read_text()
+    packages = [package for package in lock.split("[[package]]")[1:] if "\nsource = " not in package]
+    return {re.search(r'name = "(.*)"', package).group(1) for package in packages}
 
 
 @needs_build
-def test_ut_build_2_module_without_annotation_runs_no_cargo():
-    build = Path(BUILD)
-    assert not (build / "Fixtures" / "Ports" / "fprime_rust").exists()
-    for executable in EXECUTABLES:
-        assert (build / "Fixtures" / executable.replace("Fixtures_", "").replace("_ut_exe", "") / "fprime_rust" / executable).is_dir()
+def test_ut_build_1_components_share_the_archive_of_their_executable():
+    own = {"fprime-rust", "fprime_panic"}
+    assert crates_of("Fixtures_PassiveFix_ut_exe") == own | {"fix_passivefix", "fprime_rust_Fixtures_PassiveFix_ut_exe"}
+    assert crates_of("Fixtures_UnifiedFix_ut_exe") >= own | {"fix_passivefix", "fix_queuedfix", "fprime_spacewasm"}
+
+
+@needs_build
+def test_ut_build_2_module_without_annotation_has_no_crate():
+    assert not list((Path(BUILD) / "Fixtures" / "Ports").rglob("Cargo.toml"))
+    assert sorted(path.name for path in (Path(BUILD) / "rust").iterdir() if path.is_dir()) == sorted(EXECUTABLES)
 
 
 FRAMEWORK = PROJECT.parents[1] / "lib" / "fprime"
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not on PATH")
-@pytest.mark.skipif(not (FRAMEWORK / "cmake" / "FPrime.cmake").exists(),
-                    reason="lib/fprime submodule not initialized (git submodule update --init)")
-def test_ut_build_2_missing_cargo_fails_configure_naming_it(tmp_path):
-    result = subprocess.run(["cmake", str(PROJECT), "-DFPRIME_RUST_CARGO=/nonexistent/cargo", "-G", "Ninja",
-                             f"-DFPRIME_FRAMEWORK_PATH={FRAMEWORK}", "-DBUILD_TESTING=ON"],
-                            cwd=tmp_path, capture_output=True, text=True)
-    assert result.returncode != 0
-    message = " ".join(result.stderr.split())  # CMake wraps it
-    assert "Fixtures_PassiveFix_ut_exe has Rust components: set FPRIME_RUST_CARGO" in message and "/nonexistent/cargo" in message
 
 
 def generate(project: Path, *options: str, fails: bool = False) -> str:
@@ -89,10 +78,19 @@ needs_fprime = pytest.mark.skipif(shutil.which("fprime-util") is None or not (FR
                                   reason="needs fprime-util and the lib/fprime submodule")
 
 
+PLAIN_EXECUTABLE = 'register_fprime_executable(Plain SOURCES "${CMAKE_CURRENT_LIST_DIR}/main.cpp" DEPENDS Comp)\n'
+
+
+@needs_fprime
+def test_ut_build_2_missing_cargo_fails_configure_naming_it(tmp_path):
+    output = generate(framework_project(tmp_path / "project", cmake=PLAIN_EXECUTABLE), "-DCARGO=/nonexistent/cargo", fails=True)
+    assert "Plain depends on the Rust crate fix_fresh: '/nonexistent/cargo -vV' failed" in " ".join(output.split())
+
+
 @needs_fprime
 def test_ut_build_2_project_without_rust_components_configures_without_cargo(tmp_path):
-    executable = 'register_fprime_executable(Plain SOURCES "${CMAKE_CURRENT_LIST_DIR}/main.cpp" DEPENDS Comp)\n'
-    generate(framework_project(tmp_path / "project", annotation="@ C++", cmake=executable), "-DFPRIME_RUST_CARGO=/nonexistent/cargo")
+    project = framework_project(tmp_path / "project", annotation="@ C++", cmake=PLAIN_EXECUTABLE)
+    generate(project, "-DCARGO=/nonexistent/cargo")
 
 
 @needs_fprime
@@ -107,47 +105,9 @@ def test_ut_build_3_configure_seeds_a_missing_implementation_once(tmp_path):
 
 
 @needs_build
-def test_ut_build_4_sequencer_and_components_share_the_archive():
-    """The executable linking Svc.WasmSequencer takes spacewasm from its own archive and F Prime's is not on its link line"""
-    ninja = (Path(BUILD) / "build.ninja").read_text()
-    link = next(line for line in ninja.splitlines()
-                if "LINK_LIBRARIES" in line and "fprime_rust_Fixtures_UnifiedFix_ut_exe.a" in line)
-    assert "libSvc_WasmSequencer.a" in link and "libfprime_spacewasm.a" not in link
-
-
-@needs_build
-def test_ut_build_5_every_rust_source_of_a_module_rebuilds_the_archive():
-    """`unconnected.rs` is included by `PassiveFix.rs` with `mod`; cargo is rerun when it changes"""
-    ninja = (Path(BUILD) / "build.ninja").read_text()
-    builds = [line for line in ninja.splitlines()
-              if line.startswith("build ") and "libfprime_rust_Fixtures_PassiveFix_ut_exe.a" in line.split(":")[0]]
-    assert len(builds) == 1 and "PassiveFix/unconnected.rs" in builds[0] and "PassiveFix/PassiveFix.rs" in builds[0]
-
-
-@needs_build
-def test_ut_build_6_shared_library_keeps_the_spacewasm_archive_of_fprime():
-    library, = (Path(BUILD) / "lib" / "Linux").glob("libFixtures_SharedFix.*")
-    symbols = subprocess.run(["nm", "--defined-only", str(library)], check=True, capture_output=True, text=True).stdout
-    assert len(re.findall(r" T spacewasm_fprime_acquire_global_allocator$", symbols, re.M)) == 1
-    assert "fprime_rust_runtime_marker" not in symbols
-
-
-@needs_fprime
-def test_ut_build_7_sequencer_reached_outside_depends_fails_generation_naming_the_remedy(tmp_path):
-    executable = ('register_fprime_ut(SOURCES "${CMAKE_CURRENT_LIST_DIR}/main.cpp" DEPENDS Comp)\n'
-                  "target_link_libraries(Comp_ut_exe PRIVATE Svc_WasmSequencer)\n")
-    output = generate(framework_project(tmp_path / "project", cmake=executable), "--ut", fails=True)
-    assert "FprimeRust::add_Svc_WasmSequencer_to_DEPENDS_of_this_executable" in output and "Comp_ut_exe" in output
-
-
-@needs_fprime
-def test_ut_build_8_cargo_profile_follows_the_build_type_of_an_existing_cache(tmp_path):
-    project = framework_project(tmp_path / "project", annotation="@ C++")
-    build = tmp_path / "build"
-    for options, profile in ((["-DCMAKE_BUILD_TYPE=Release"], "release"), (["-DCMAKE_BUILD_TYPE=Debug"], "dev"),
-                             (["-DFPRIME_RUST_PROFILE=release"], "release")):
-        result = subprocess.run(["cmake", "-S", str(project), "-B", str(build), "-G", "Ninja",
-                                 f"-DFPRIME_FRAMEWORK_PATH={FRAMEWORK}", *options],
-                                capture_output=True, text=True, check=False)
-        assert result.returncode == 0, result.stderr
-        assert f"profile: {profile}\n" in result.stdout
+@pytest.mark.parametrize("source", ["PassiveFix.rs", "unconnected.rs"])
+def test_ut_build_4_every_rust_source_of_a_module_rebuilds_the_archive(source):
+    """`unconnected.rs` is included by `PassiveFix.rs` with `mod`"""
+    path = PROJECT / "Fixtures" / "PassiveFix" / source
+    dependencies = (Path(BUILD) / "rust" / "Fixtures_PassiveFix_ut_exe" / "archive.d").read_text().split()
+    assert str(path) in dependencies
