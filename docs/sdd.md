@@ -140,7 +140,7 @@ F Prime's build system builds the Rust archive of each executable, as its
 - one static archive per executable, with one Rust standard library, for the crates of every module and library. The
   interpreter of `Svc.WasmSequencer` is one of these crates, at the versions F Prime pins
 - the cargo profile, target and toolchain, and the system libraries of the Rust standard library
-- the check after each link that an executable holds one copy of the Rust `core` library
+- the check after each link that all Rust code of an executable is from its archive
 - the panic route. Every panic is raised as an F Prime assertion by F Prime's
   [`Fw/Rust`](https://github.com/lestarch-autobot/fprime/blob/rust-archive/Fw/Rust/docs/sdd.md)
 
