@@ -1,5 +1,5 @@
 ####
-# FprimeRust: C++ side of the fprime-rust runtime (context, lock, string copying, panic bridge).
+# FprimeRust: C++ side of the fprime-rust runtime (context, lock, string copying).
 # Every Rust shim links this module; the Rust runtime crate's extern "C" references resolve here.
 ####
 register_fprime_library(
@@ -10,6 +10,5 @@ register_fprime_library(
         "${CMAKE_CURRENT_LIST_DIR}/FprimeRust.hpp"
     DEPENDS
         Fw_Types
-        Fw_Logger
         Os
 )

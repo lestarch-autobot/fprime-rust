@@ -3,12 +3,12 @@
 //! * [`RawContext`] mirrors the C++ `FprimeRustContext` handed to each FFI entry.
 //! * [`CmdResponse`], [`ParamValid`] and [`MsgDispatchStatus`] mirror their F Prime enumerations.
 //! * [`str_arg`] and [`StrOut`] carry strings over the FFI as borrowed `(ptr, len)` pairs.
-//! * [`install_panic_hook`] forwards every panic to the F Prime assertion hook, then aborts (REQ-FprimeRust-024).
+//!
+//! A panic is raised as an F Prime assertion by F Prime's own `fprime_panic` crate (REQ-FprimeRust-024).
 
 use std::borrow::Cow;
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::sync::Once;
 
 /// Call context shared with C++. Layout is `FprimeRustContext` in `FprimeRust/FprimeRust.hpp`.
 #[repr(C)]
@@ -206,9 +206,7 @@ impl StrOut for String {
 }
 
 extern "C" {
-    /// C++ runtime (FprimeRust/FprimeRust.cpp): report a panic to the F Prime assertion hook and abort
-    pub fn fprime_rust_assert(file: *const u8, file_len: usize, line: u32, msg: *const u8, msg_len: usize) -> !;
-    /// C++ runtime: assign bytes into a `Fw::StringBase` carrier (truncating to capacity and interior NUL)
+    /// C++ runtime (FprimeRust/FprimeRust.cpp): assign bytes into a `Fw::StringBase` carrier (truncating to capacity and interior NUL)
     pub fn fprime_rust_string_assign(carrier: *mut c_void, bytes: *const u8, len: usize);
 }
 
@@ -221,38 +219,6 @@ pub unsafe fn assign_string(carrier: *mut c_void, value: &str) {
     unsafe { fprime_rust_string_assign(carrier, value.as_ptr(), value.len()) }
 }
 
-static PANIC_HOOK: Once = Once::new();
-
-/// Install the process-wide panic hook once: message and `file:line` go to `fprime_rust_assert`, which
-/// reaches the F Prime assertion hook and aborts (REQ-FprimeRust-024). Idempotent.
-pub fn install_panic_hook() {
-    PANIC_HOOK.call_once(|| {
-        std::panic::set_hook(Box::new(|info| {
-            let message: Cow<str> = if let Some(s) = info.payload().downcast_ref::<&str>() {
-                Cow::Borrowed(s)
-            } else if let Some(s) = info.payload().downcast_ref::<String>() {
-                Cow::Borrowed(s.as_str())
-            } else {
-                Cow::Borrowed("panic")
-            };
-            let (file, line) = match info.location() {
-                Some(location) => (location.file(), location.line()),
-                None => ("<unknown>", 0),
-            };
-            // SAFETY: both strings are borrowed for the call; the callee never returns
-            unsafe {
-                fprime_rust_assert(
-                    file.as_ptr(),
-                    file.len(),
-                    line,
-                    message.as_ptr(),
-                    message.len(),
-                )
-            }
-        }));
-    });
-}
-
 /// Decode an FFI enum carrier or panic (which reaches the assertion hook): the C++ side only ever
 /// produces values of the FPP enumeration.
 pub fn enum_from_repr<T, R: std::fmt::Debug + Copy>(value: R, decode: fn(R) -> Option<T>, name: &str) -> T {
@@ -260,20 +226,6 @@ pub fn enum_from_repr<T, R: std::fmt::Debug + Copy>(value: R, decode: fn(R) -> O
         Some(decoded) => decoded,
         None => panic!("invalid {} enumeration value {:?} received over the FFI", name, value),
     }
-}
-
-/// C entry of [`install_panic_hook`]. The C++ runtime calls it during static initialization, so a panic in any Rust
-/// code of the executable reaches the F Prime assertion hook, also before a Rust component is constructed.
-#[no_mangle]
-pub extern "C" fn fprime_rust_install_panic_hook() {
-    install_panic_hook();
-}
-
-/// Runtime marker: exactly one Rust runtime per executable (REQ-FprimeRust-020). Every generated shim calls it,
-/// which keeps the runtime objects in the link; a second runtime would duplicate the symbol.
-#[no_mangle]
-pub extern "C" fn fprime_rust_runtime_marker() -> u32 {
-    0x5255_5354 // "RUST"
 }
 
 /// `UPPER_SNAKE` FPP constant -> `UpperCamel` Rust variant, the naming the runtime enums use

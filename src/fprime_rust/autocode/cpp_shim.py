@@ -284,8 +284,7 @@ def build_document(view: ComponentView, model_name: str) -> CppDocBuilder:
             c.constructor(params=[("const char* const", "compName")],
                           initializers=[f"{view.base_class}(compName)", f"m_impl({names.lifecycle(view, 'new')}())", "m_mutex()"],
                           explicit=True, comment="Construct the component and its Rust implementation (`Implementation::new`)",
-                          body=_body(["// Reference the Rust runtime marker: one Rust runtime per executable (REQ-FprimeRust-020)",
-                                      "static_cast<void>(fprime_rust_runtime_marker());"]))
+                          body="")
             c.destructor(comment="Drop the Rust implementation",
                          body=_body([f"{names.lifecycle(view, 'drop')}(this->m_impl);", "this->m_impl = nullptr;"]))
             c.constructor(params=[(f"const {cls}&", "")], deleted=True)

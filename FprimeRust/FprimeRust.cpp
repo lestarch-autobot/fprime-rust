@@ -4,10 +4,9 @@
 // ======================================================================
 #include <FprimeRust/FprimeRust.hpp>
 
-#include <cstdlib>
 #include <cstring>
+#include <limits>
 
-#include <Fw/Logger/Logger.hpp>
 #include <Fw/Types/Assert.hpp>
 
 namespace FprimeRust {
@@ -47,41 +46,7 @@ void assignString(Fw::StringBase& destination, const CHAR* bytes, FwSizeType len
 
 }  // namespace FprimeRust
 
-namespace {
-
-//! Installs the panic hook before main: Rust code that is not a component (F Prime's fprime_spacewasm) may panic
-//! before, or without, any Rust component being constructed
-struct PanicHookInstaller {
-    PanicHookInstaller() { fprime_rust_install_panic_hook(); }
-};
-const PanicHookInstaller panicHookInstaller;
-
-}  // namespace
-
 extern "C" {
-
-void fprime_rust_assert(const CHAR* file, FwSizeType fileLength, U32 line, const CHAR* msg, FwSizeType msgLength) {
-    // Bounded NUL-terminated copies: Rust strings are not NUL-terminated
-    CHAR fileBuffer[FW_FIXED_LENGTH_STRING_SIZE];
-    CHAR msgBuffer[FW_FIXED_LENGTH_STRING_SIZE];
-    const FwSizeType fileCount = (fileLength < sizeof(fileBuffer) - 1) ? fileLength : sizeof(fileBuffer) - 1;
-    const FwSizeType msgCount = (msgLength < sizeof(msgBuffer) - 1) ? msgLength : sizeof(msgBuffer) - 1;
-    if (file != nullptr && fileCount > 0) {
-        (void)std::memcpy(fileBuffer, file, static_cast<size_t>(fileCount));
-    }
-    fileBuffer[fileCount] = '\0';
-    if (msg != nullptr && msgCount > 0) {
-        (void)std::memcpy(msgBuffer, msg, static_cast<size_t>(msgCount));
-    }
-    msgBuffer[msgCount] = '\0';
-    Fw::Logger::log("Rust panic at %s:%u: %s\n", fileBuffer, line, msgBuffer);
-#if FW_ASSERT_LEVEL == FW_FILEID_ASSERT
-    Fw::SwAssert(static_cast<U32>(0), static_cast<FwSizeType>(line));
-#else
-    Fw::SwAssert(fileBuffer, static_cast<FwSizeType>(line));
-#endif
-    std::abort();
-}
 
 void fprime_rust_string_assign(void* carrier, const CHAR* bytes, FwSizeType length) {
     FW_ASSERT(carrier != nullptr);

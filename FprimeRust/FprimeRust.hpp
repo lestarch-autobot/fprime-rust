@@ -1,7 +1,7 @@
 // ======================================================================
 // \title  FprimeRust.hpp
-// \brief  C++ side of the fprime-rust runtime: the call context handed to Rust, the instance lock, string
-//         carrier copying (REQ-FprimeRust-037) and the panic-to-assert bridge (REQ-FprimeRust-024)
+// \brief  C++ side of the fprime-rust runtime: the call context handed to Rust, the instance lock and
+//         string carrier copying (REQ-FprimeRust-037)
 // ======================================================================
 #ifndef FPRIME_RUST_FPRIME_RUST_HPP
 #define FPRIME_RUST_FPRIME_RUST_HPP
@@ -17,15 +17,6 @@ struct FprimeRustContext {
 };
 
 extern "C" {
-//! Runtime marker defined by the Rust runtime crate; exactly one definition per executable (REQ-FprimeRust-020)
-U32 fprime_rust_runtime_marker();
-
-//! Defined by the Rust runtime crate: route every Rust panic of the process to fprime_rust_assert. Idempotent.
-void fprime_rust_install_panic_hook();
-
-//! Rust panic bridge: log `msg`, report `file:line` to the F Prime assertion hook, then abort
-void fprime_rust_assert(const CHAR* file, FwSizeType fileLength, U32 line, const CHAR* msg, FwSizeType msgLength);
-
 //! Assign `length` bytes of `bytes` into the Fw::StringBase at `carrier`, truncating to capacity and interior NUL
 void fprime_rust_string_assign(void* carrier, const CHAR* bytes, FwSizeType length);
 }
