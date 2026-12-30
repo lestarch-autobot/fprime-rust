@@ -147,6 +147,10 @@ F Prime's build system builds the Rust archive of each executable, as its
 
 A component crate uses the standard library, so an executable with a Rust component always holds it.
 
+Limitation: when F Prime is built as shared libraries (`BUILD_SHARED_LIBS`), a Rust component that has an instance but is not
+used by the topology fails the link with undefined port calls. Static builds, the default, link it. F Prime's
+[build system design](https://github.com/lestarch-autobot/fprime/blob/rust-archive/cmake/docs/sdd.md) gives the reason.
+
 A panic in a handler leaves the component's instance mutex locked, because the panicking thread never returns. Threads that
 then call a port of the component that takes the mutex wait forever. In a deployment with F Prime's `Svc.FatalHandler`, the
 FATAL event ends this state.
