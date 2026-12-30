@@ -141,8 +141,9 @@ F Prime's build system builds the Rust archive of each executable, as its
   interpreter of `Svc.WasmSequencer` is one of these crates, at the versions F Prime pins
 - the cargo profile, target and toolchain, and the system libraries of the Rust standard library
 - the check of each link that all Rust code of an executable is from its archive
-- the panic route. Every panic is raised as an F Prime assertion by F Prime's
-  [`Fw/Rust`](https://github.com/lestarch-autobot/fprime/blob/rust-archive/Fw/Rust/docs/sdd.md)
+- the panic route. A panic, or a failed allocation of the Rust standard library, is raised as an F Prime assertion by
+  F Prime's [`Fw/Rust`](https://github.com/lestarch-autobot/fprime/blob/rust-archive/Fw/Rust/docs/sdd.md), whose design lists
+  the cases in which the standard library still ends the process
 
 A component crate uses the standard library, so an executable with a Rust component always holds it.
 
@@ -228,8 +229,8 @@ start-up on the loading thread, under the instance mutex; it must not block and 
 thread.
 `init` receives an `InitContext` with no port, event, telemetry or parameter access; parameters are
 available from the first handler call (after `loadParameters`). Command handlers return `CmdResponse`,
-which the shim forwards to `cmdResponse_out`. A panic takes the route of [What F Prime provides](#what-f-prime-provides); allocation failure ends the process through the
-standard library, without an F Prime assertion. The Rust implementation is constructed by the shim constructor and dropped by
+which the shim forwards to `cmdResponse_out`. A panic and a failed allocation both take the route of
+[What F Prime provides](#what-f-prime-provides). The Rust implementation is constructed by the shim constructor and dropped by
 its destructor.
 
 ```mermaid
